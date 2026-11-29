@@ -115,5 +115,8 @@ export function parseDemoClock(at: unknown, book: CashBook = activeBook()): Inst
 export async function loadBriefing(at: unknown): Promise<Briefing> {
   const book = activeBook();
   const [events, demoBankLines] = await Promise.all([dealEventStore.list(), demoBankStore.list()]);
-  return { ...buildBriefing({ book, events, demoBankLines, now: parseDemoClock(at, book) }), storage: storageInfo() };
+  // Without an explicit time, "now" is the latest recorded activity, so replies are never hidden as future events.
+  const latest = events.reduce((t, e) => Math.max(t, Date.parse(e.recordedAt)), Date.parse(book.asOf));
+  const now = at ? parseDemoClock(at, book) : new Date(latest).toISOString().replace(".000Z", "Z");
+  return { ...buildBriefing({ book, events, demoBankLines, now }), storage: storageInfo() };
 }
