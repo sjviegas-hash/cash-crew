@@ -16,6 +16,10 @@ export function TopBar(props: {
   dateLine: string;
   clock: string;
   busy: boolean;
+  showDemo: boolean;
+  bankMinor: number;
+  standalone: boolean;
+  onStandalone: (on: boolean) => void;
   recordedIds: Set<string>;
   onClock: (at: string) => void;
   onStep: (s: DemoStep) => void;
@@ -43,16 +47,19 @@ export function TopBar(props: {
         <div className="text-[15px] font-medium">{props.business}</div>
         <div className="text-sm text-muted-foreground">{props.dateLine}</div>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[11px] font-medium tracking-wide text-warning uppercase max-sm:hidden">Demo</span>
+      <div className="flex shrink-0 items-center gap-4">
+        <div className="text-right">
+          <div className="text-xs text-muted-foreground">In the bank today</div>
+          <div className="text-base font-medium tabular-nums">{formatGBP(props.bankMinor)}</div>
+        </div>
+        {props.showDemo && (
         <details ref={ref} className="relative">
           <summary className="cursor-pointer list-none rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
-            Demo controls
-            <span className="sr-only"> (fictional demo data)</span>
+            Scenario
           </summary>
           <div className="absolute top-full right-0 z-30 mt-2 grid w-[min(380px,calc(100vw-32px))] gap-4 rounded-lg border border-border bg-background p-4 text-sm shadow-lg">
             <div>
-              <div className="mb-1.5 text-xs text-muted-foreground">Demo clock (London)</div>
+              <div className="mb-1.5 text-xs text-muted-foreground">Clock (London)</div>
               <div className="flex flex-wrap gap-1.5">
                 {CLOCK_PRESETS.map((p) => (
                   <button key={p.at} type="button" className={cn(chip, props.clock === p.at && "bg-foreground text-background hover:bg-foreground")} onClick={() => props.onClock(p.at)}>
@@ -71,7 +78,7 @@ export function TopBar(props: {
               </div>
             </div>
             <div>
-              <div className="mb-1.5 text-xs text-muted-foreground">Rehearse the Friday scenario (reset to switch endings)</div>
+              <div className="mb-1.5 text-xs text-muted-foreground">Replies (reset to switch endings)</div>
               <div className="flex flex-wrap gap-1.5">
                 {DEMO_STEPS.map((s) => (
                   <button
@@ -86,6 +93,17 @@ export function TopBar(props: {
                 ))}
               </div>
             </div>
+            <div>
+              <div className="mb-1.5 text-xs text-muted-foreground">Who is on Cash Crew</div>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" className={cn(chip, !props.standalone && "bg-foreground text-background hover:bg-foreground")} onClick={() => props.onStandalone(false)}>
+                  Crew on Cash Crew
+                </button>
+                <button type="button" className={cn(chip, props.standalone && "bg-foreground text-background hover:bg-foreground")} onClick={() => props.onStandalone(true)}>
+                  Standalone business
+                </button>
+              </div>
+            </div>
             <div className="flex flex-wrap gap-1.5">
               <button type="button" className={chip} disabled={props.busy} onClick={props.onReplay}>
                 Replay last event
@@ -94,11 +112,12 @@ export function TopBar(props: {
                 Simulate bank feed
               </button>
               <button type="button" className={chip} disabled={props.busy} onClick={props.onReset}>
-                Reset demo
+                Reset
               </button>
             </div>
           </div>
         </details>
+        )}
       </div>
     </header>
   );

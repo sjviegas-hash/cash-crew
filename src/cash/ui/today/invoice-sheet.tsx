@@ -73,7 +73,7 @@ export function InvoiceSheet({ briefing, sourceId, onClose, busy, onRecord }: { 
                 {rec?.likelihood && (
                   <Row label="Likelihood">
                     About {rec.likelihood.pct}%
-                    <div className="mt-1 text-xs text-muted-foreground">{rec.likelihood.basis} (illustrative)</div>
+                    <div className="mt-1 text-xs text-muted-foreground">{rec.likelihood.basis}</div>
                   </Row>
                 )}
                 {rec && rec.amountMinor > 0 && (
@@ -101,7 +101,7 @@ export function InvoiceSheet({ briefing, sourceId, onClose, busy, onRecord }: { 
 
               {diagnosis?.termsReview && (
                 <section className="mt-6">
-                  <h4 className="text-sm font-medium">Terms review options (illustrative)</h4>
+                  <h4 className="text-sm font-medium">Terms review options</h4>
                   <ul className="mt-1.5 space-y-1 text-sm text-muted-foreground">
                     {diagnosis.termsReview.options.map((o) => (
                       <li key={o.label}>

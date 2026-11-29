@@ -1,3 +1,4 @@
+import { HOME_BUSINESS, identity } from "@/crew/registry";
 import { gbp } from "../money";
 import type { CashBook, PaymentRecord } from "../types";
 
@@ -21,12 +22,7 @@ const onTime = (invoiceId: string, pounds: number, date: string): PaymentRecord 
 
 export const FRIDAY_BOOK: CashBook = {
   fictional: true,
-  business: {
-    id: "fennel-and-fig",
-    name: "Fennel & Fig Grocers",
-    location: "Oxford",
-    description: "Independent grocer with a shop and wholesale accounts for local cafés, hotels and kitchens",
-  },
+  business: { ...HOME_BUSINESS },
   asOf: "2026-12-04T08:00:00Z",
   openingBalanceMinor: gbp(10_000),
   minimumBalanceMinor: gbp(2_000),
@@ -41,11 +37,7 @@ export const FRIDAY_BOOK: CashBook = {
 
   buyers: [
     {
-      id: "riverside-cafe",
-      name: "Riverside Café",
-      shortName: "Riverside",
-      industry: "Hospitality",
-      contact: "accounts@riverside-cafe.example",
+      ...identity("riverside-cafe"),
       paymentRuns: [
         { weekday: 1, cutoff: { workingDaysBefore: 1, time: "12:00" } },
         { weekday: 3, cutoff: { workingDaysBefore: 1, time: "12:00" } },
@@ -63,11 +55,7 @@ export const FRIDAY_BOOK: CashBook = {
       extensionRequests: [],
     },
     {
-      id: "northgate-hotels",
-      name: "Northgate Hotels",
-      shortName: "Northgate",
-      industry: "Hospitality",
-      contact: "purchase.ledger@northgate-hotels.example",
+      ...identity("northgate-hotels"),
       paymentRuns: [{ weekday: 5, cutoff: { workingDaysBefore: 1, time: "12:00" } }],
       paymentLink: { latestTime: "15:00", history: { asked: 3, agreed: 0 } },
       earlyPaymentHistory: { asked: 1, agreed: 0 },
@@ -92,10 +80,7 @@ export const FRIDAY_BOOK: CashBook = {
       },
     },
     {
-      id: "oxford-community-kitchen",
-      name: "Oxford Community Kitchen",
-      industry: "Community",
-      contact: "finance@community-kitchen.example",
+      ...identity("oxford-community-kitchen"),
       paymentRuns: [{ weekday: 4, cutoff: { workingDaysBefore: 2, time: "12:00" } }],
       earlyPaymentHistory: { asked: 0, agreed: 0 },
       paymentHistory: [
@@ -106,11 +91,7 @@ export const FRIDAY_BOOK: CashBook = {
       extensionRequests: [],
     },
     {
-      id: "jericho-deli",
-      name: "Jericho Deli",
-      shortName: "Jericho Deli",
-      industry: "Hospitality",
-      contact: "hello@jericho-deli.example",
+      ...identity("jericho-deli"),
       paymentRuns: [],
       paymentLink: { latestTime: "15:00", history: { asked: 0, agreed: 0 } },
       earlyPaymentHistory: { asked: 0, agreed: 0 },
@@ -125,20 +106,14 @@ export const FRIDAY_BOOK: CashBook = {
       extensionRequests: [],
     },
     {
-      id: "iffley-tearoom",
-      name: "Iffley Tearoom",
-      industry: "Hospitality",
-      contact: "orders@iffley-tearoom.example",
+      ...identity("iffley-tearoom"),
       paymentRuns: [{ weekday: 2, cutoff: { workingDaysBefore: 1, time: "12:00" } }],
       earlyPaymentHistory: { asked: 0, agreed: 0 },
       paymentHistory: [onTime("IFT-097", 210, "2026-10-20"), onTime("IFT-101", 190, "2026-11-03")],
       extensionRequests: [],
     },
     {
-      id: "summertown-bistro",
-      name: "Summertown Bistro",
-      industry: "Hospitality",
-      contact: "office@summertown-bistro.example",
+      ...identity("summertown-bistro"),
       paymentRuns: [],
       earlyPaymentHistory: { asked: 0, agreed: 0 },
       paymentHistory: [onTime("SBS-049", 260, "2026-09-23"), onTime("SBS-055", 230, "2026-10-21")],
@@ -148,42 +123,28 @@ export const FRIDAY_BOOK: CashBook = {
 
   suppliers: [
     {
-      id: "cherwell-packaging",
-      name: "Cherwell Packaging",
-      shortName: "Cherwell",
-      industry: "Packaging",
-      contact: "credit@cherwell-packaging.example",
+      ...identity("cherwell-packaging"),
       critical: false,
       changeRequestCutoff: { workingDaysBefore: 1, time: "12:00" },
       extensionHistory: { asked: 2, agreed: 2 },
       note: "Three weeks of hamper packaging already in stock, so no supply risk",
     },
     {
-      id: "vale-fresh",
-      name: "Vale Fresh Produce",
-      shortName: "Vale Fresh",
-      industry: "Fresh produce",
-      contact: "accounts@valefresh.example",
+      ...identity("vale-fresh"),
       critical: true,
       criticalReason: "Daily fruit and veg: deliveries stop when the account falls behind",
       changeRequestCutoff: { workingDaysBefore: 1, time: "12:00" },
       extensionHistory: { asked: 1, agreed: 0 },
     },
     {
-      id: "cotswold-dairy",
-      name: "Cotswold Dairy",
-      industry: "Dairy",
-      contact: "accounts@cotswold-dairy.example",
+      ...identity("cotswold-dairy"),
       critical: true,
       criticalReason: "Milk, butter and cheese for the shop and wholesale accounts",
       changeRequestCutoff: { workingDaysBefore: 1, time: "12:00" },
       extensionHistory: { asked: 0, agreed: 0 },
     },
     {
-      id: "botley-van-hire",
-      name: "Botley Van Hire",
-      industry: "Logistics",
-      contact: "bookings@botley-vans.example",
+      ...identity("botley-van-hire"),
       critical: false,
       extensionHistory: { asked: 0, agreed: 0 },
     },

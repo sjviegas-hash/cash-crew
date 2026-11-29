@@ -1,10 +1,11 @@
+import { HOME_BUSINESS } from "@/crew/registry";
 import snapshot from "../data/fsa-oxford-city.json";
 
 /**
  * "Nearby businesses": real Oxford City food businesses from a cached FSA snapshot (OGL v3.0).
  * They are discovery leads only, labelled "Potential match": none has joined the network or stated a need.
  */
-export const GROCER = { name: "Fennel & Fig Grocers", lat: 51.7466, lon: -1.2361, note: "Fictional business; location approximate (Cowley Road area)" } as const;
+export const GROCER = { name: HOME_BUSINESS.name, lat: 51.7466, lon: -1.2361, note: "Fictional business; location approximate (Cowley Road area)" } as const;
 export const FICTIONAL_PARTICIPANT = { id: "ember-basil", name: "Ember & Basil Pizza", lat: 51.75, lon: -1.23, note: "Fictional network member used for the interactive match" } as const;
 
 export type FitGroup = "pizza" | "restaurant" | "takeaway" | "caterer" | "pub" | "hotel";

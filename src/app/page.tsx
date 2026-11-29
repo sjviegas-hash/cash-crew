@@ -1,20 +1,22 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { loadBriefing } from "@/cash/server/service";
+import { loadCrewHome } from "@/crew/home";
 import TodayApp from "@/cash/ui/TodayApp";
 import { toLocalClock } from "@/cash/ui/client";
 
-export default function TodayPage({ searchParams }: PageProps<"/">) {
+const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+
+export default function CrewHomePage({ searchParams }: PageProps<"/">) {
   return (
-    <Suspense fallback={<p style={{ padding: 24 }}>Preparing your Friday briefing…</p>}>
-      <Today searchParams={searchParams} />
+    <Suspense fallback={<p style={{ padding: 24 }}>Preparing your crew briefing…</p>}>
+      <CrewHomeContent searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function Today({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
+async function CrewHomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
   await connection();
-  const { at } = await searchParams;
-  const briefing = await loadBriefing(Array.isArray(at) ? at[0] : at);
-  return <TodayApp briefing={briefing} clock={toLocalClock(briefing.now)} />;
+  const sp = await searchParams;
+  const home = await loadCrewHome({ at: first(sp.at), mode: first(sp.mode) });
+  return <TodayApp home={home} clock={toLocalClock(home.briefing.now)} initialCase={first(sp.case) ?? null} showDemo={first(sp.demo) === "1"} />;
 }
