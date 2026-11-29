@@ -43,6 +43,7 @@ export const FRIDAY_BOOK: CashBook = {
     {
       id: "riverside-cafe",
       name: "Riverside Café",
+      shortName: "Riverside",
       industry: "Hospitality",
       contact: "accounts@riverside-cafe.example",
       paymentRuns: [
@@ -64,6 +65,7 @@ export const FRIDAY_BOOK: CashBook = {
     {
       id: "northgate-hotels",
       name: "Northgate Hotels",
+      shortName: "Northgate",
       industry: "Hospitality",
       contact: "purchase.ledger@northgate-hotels.example",
       paymentRuns: [{ weekday: 5, cutoff: { workingDaysBefore: 1, time: "12:00" } }],
@@ -106,6 +108,7 @@ export const FRIDAY_BOOK: CashBook = {
     {
       id: "jericho-deli",
       name: "Jericho Deli",
+      shortName: "Jericho Deli",
       industry: "Hospitality",
       contact: "hello@jericho-deli.example",
       paymentRuns: [],
@@ -147,6 +150,7 @@ export const FRIDAY_BOOK: CashBook = {
     {
       id: "cherwell-packaging",
       name: "Cherwell Packaging",
+      shortName: "Cherwell",
       industry: "Packaging",
       contact: "credit@cherwell-packaging.example",
       critical: false,
@@ -157,6 +161,7 @@ export const FRIDAY_BOOK: CashBook = {
     {
       id: "vale-fresh",
       name: "Vale Fresh Produce",
+      shortName: "Vale Fresh",
       industry: "Fresh produce",
       contact: "accounts@valefresh.example",
       critical: true,

@@ -61,7 +61,7 @@ describe("Act by: Riverside's Monday run closes at noon", () => {
     expect(riverside.likelihood?.pct).toBe(50);
     const missed = b.alerts.find((a) => a.id === "missed:collect-riverside")!;
     expect(missed.title).toMatch(/Monday payment run closed Fri 4 Dec, 12:00 without an agreement/);
-    expect(missed.body).toMatch(/Next Riverside Café run: Wed 9 Dec .*too late for Tue 8 Dec/);
+    expect(missed.body).toMatch(/Their next run is Wed 9 Dec .*too late for Tue 8 Dec\. Next viable action: Collect £1,800 from Riverside Café by payment link, act by 15:00 Monday/);
     expect(b.recommendations.some((r) => r.role === "backup" && r.caseId === "collect-jericho-deli")).toBe(true);
   });
 
@@ -88,7 +88,7 @@ describe("Partial reply: Riverside counters £1,000", () => {
     const b = briefing(events, "2026-12-04T09:10:00Z");
     const alert = b.alerts.find((a) => a.id === "partial:collect-riverside")!;
     expect(alert.title).toBe("Riverside Café offered £1,000 of the £1,800 asked: £500 still to find");
-    expect(alert.body).toMatch(/Next feasible action: Ask Jericho Deli for £800 of JDL-0588 by Monday .*Mon 7 Dec, 15:00 \(at least £500\)/);
+    expect(alert.body).toMatch(/Next feasible action: Collect £800 from Jericho Deli \(at least £500\), act by 15:00 Monday\./);
     const live = b.recommendations.find((r) => r.role === "live")!;
     expect(live.primaryEvent).toMatchObject({ status: "agreed", amountMinor: gbp(1_000), effectiveDate: "2026-12-07" });
   });

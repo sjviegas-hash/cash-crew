@@ -161,6 +161,33 @@ export function weekdayName(day: number): string {
   return DAY_LONG[day];
 }
 
+const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** "Friday, 4 December" */
+export function formatLongDate(date: ISODate): string {
+  const [, m, d] = parts(date);
+  return `${DAY_LONG[weekday(date)]}, ${d} ${MONTHS_LONG[m - 1]}`;
+}
+
+/** Deadline relative to the demo clock: "noon today", "15:00 Monday", "Wed 16 Dec, 17:00". */
+export function formatDeadline(deadline: Instant, now: Instant): string {
+  const date = londonDate(deadline);
+  const time = londonTime(deadline);
+  const clock = time === "12:00" ? "noon" : time;
+  const days = daysBetween(londonDate(now), date);
+  if (days === 0) return `${clock} today`;
+  if (days === 1) return `${clock} tomorrow`;
+  if (days > 1 && days < 7) return `${clock} ${DAY_LONG[weekday(date)]}`;
+  return `${formatDay(date)}, ${time}`;
+}
+
+/** "today", "Tuesday" or "Friday" within the coming week, otherwise "Fri 18 Dec". */
+export function relativeDay(date: ISODate, from: ISODate): string {
+  const days = daysBetween(from, date);
+  if (days === 0) return "today";
+  return days > 0 && days <= 7 ? DAY_LONG[weekday(date)] : formatDay(date);
+}
+
 /** "Fri 4 Dec, 12:00" in London time */
 export function formatInstant(instant: Instant): string {
   return `${formatDay(londonDate(instant))}, ${londonTime(instant)}`;

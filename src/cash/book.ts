@@ -25,8 +25,13 @@ export function findSupplier(book: CashBook, id: string): Supplier | undefined {
   return book.suppliers.find((s) => s.id === id);
 }
 
-export function party(book: CashBook, id: string): { name: string; industry: string } {
+export function party(book: CashBook, id: string): { name: string; industry: string; shortName?: string } {
   return findBuyer(book, id) ?? findSupplier(book, id) ?? book.others.find((o) => o.id === id) ?? { name: id, industry: "Other" };
+}
+
+export function shortName(book: CashBook, id: string): string {
+  const p = party(book, id);
+  return p.shortName ?? p.name;
 }
 
 export function findSource(book: CashBook, sourceId: string): Source | undefined {

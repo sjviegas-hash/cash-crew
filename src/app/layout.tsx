@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Hedvig_Letters_Serif } from "next/font/google";
 import Link from "next/link";
+import NavLinks from "./nav-links";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -13,6 +14,12 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const hedvigSerif = Hedvig_Letters_Serif({
+  variable: "--font-hedvig-serif",
+  subsets: ["latin"],
+  weight: "400",
+});
+
 export const metadata: Metadata = {
   title: "Cash Crew · Today",
   description: "Friday working-capital briefing for small businesses",
@@ -20,15 +27,13 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en-GB" className={`${geistSans.variable} ${geistMono.variable}`}>
+    <html lang="en-GB" className={`${geistSans.variable} ${geistMono.variable} ${hedvigSerif.variable}`}>
       <body>
         <nav className="app-nav" aria-label="Main">
           <Link href="/" className="app-brand">
             Cash Crew
           </Link>
-          <Link href="/">Today</Link>
-          {/* Plain link: /network ships on the Network branch. */}
-          <a href="/network">Network</a>
+          <NavLinks />
         </nav>
         {children}
       </body>

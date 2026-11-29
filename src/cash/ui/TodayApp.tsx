@@ -2,15 +2,21 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { cn } from "@/lib/utils";
 import type { Briefing, EventDraft, Explain } from "../briefing";
-import { CLOCK_PRESETS, DEMO_STEPS, type DemoStep } from "../demo";
-import { buildForecast } from "../forecast";
+import type { DemoStep } from "../demo";
+import { buildForecast, closeAt } from "../forecast";
 import { formatGBP } from "../money";
-import { formatDay, formatInstant } from "../time";
+import { dayName, formatDay } from "../time";
 import type { DealEvent } from "../types";
+import { dayBreakdown } from "../whatif";
 import { postBankLine, postDealEvent, resetDemoData, type ApiResult } from "./client";
-import { ActionCard, AgentsPanel, AlertList, CasesTable, Drawer, FilterChips, ForecastChart, ForecastTable, KpiRow, PayablesTable, ReceivablesTable } from "./parts";
-import styles from "./today.module.css";
+import { AgentsPanel, CasesTable, FilterChips, ForecastTable, PayablesTable, ReceivablesTable } from "./parts";
+import { ActionToggles, DayBreakdownCard } from "./today/actions-panel";
+import { ExplainSheet } from "./today/explain-sheet";
+import { DayPicker, ForecastChart, forecastDates } from "./today/forecast-chart";
+import { InvoiceSheet } from "./today/invoice-sheet";
+import { FollowUps, Headline, HiddenEventsNote, TopBar } from "./today/top";
 
 type Toast = { id: number; text: string; error?: boolean };
 
@@ -19,15 +25,19 @@ function ownerEventId(d: EventDraft, now: string) {
   return `owner-${d.caseId}-${d.status}-${d.amountMinor}-${d.effectiveDate}-${now.replace(/\D/g, "").slice(0, 12)}`;
 }
 
+const panel = "rounded-lg border border-border bg-background p-5";
+
 export default function TodayApp({ briefing, clock }: { briefing: Briefing; clock: string }) {
   const router = useRouter();
   const [explain, setExplain] = useState<Explain | null>(null);
-  const [previewOff, setPreviewOff] = useState<string[]>([]);
+  const [sheetSource, setSheetSource] = useState<string | null>(null);
+  const [off, setOff] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string | null>(null);
   const [industry, setIndustry] = useState("All");
   const [project, setProject] = useState("All");
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [busy, setBusy] = useState(false);
-  const [refreshing, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
   const toastId = useRef(0);
 
   const refresh = useCallback(() => startTransition(() => router.refresh()), [router]);
@@ -49,7 +59,6 @@ export default function TodayApp({ briefing, clock }: { briefing: Briefing; cloc
     setToasts((t) => [...t, { id, text, error }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 7000);
   };
-
   const describe = (res: ApiResult, what: string) =>
     res.ok ? (res.body.duplicate ? `${what}: duplicate ignored (already recorded)` : `${what}: recorded`) : `${what}: ${res.body.error ?? `HTTP ${res.status}`}`;
 
@@ -94,7 +103,8 @@ export default function TodayApp({ briefing, clock }: { briefing: Briefing; cloc
   const reset = async () => {
     const res = await resetDemoData();
     toast(res.ok ? "Demo reset: deal events and simulated bank lines cleared" : `Reset failed: ${res.body.error}`, !res.ok);
-    setPreviewOff([]);
+    setOff([]);
+    setPicked(null);
     setClock("2026-12-04T08:00");
     refresh();
   };
@@ -116,212 +126,178 @@ export default function TodayApp({ briefing, clock }: { briefing: Briefing; cloc
     refresh();
   };
 
-  const preview = useMemo(
+  const { book, forecasts, headline } = briefing;
+  const isOn = (id: string) => !off.includes(id);
+  const selectedItems = briefing.previewItems.filter((p) => isOn(p.id));
+  const plan = useMemo(
+    () => buildForecast(book, { view: "preview", terms: [...briefing.agreedTerms, ...selectedItems.map((p) => p.terms)], bankLines: briefing.bankLines }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [briefing, off],
+  );
+  const dates = forecastDates(forecasts.agreed, plan);
+  const selected = picked && dates.includes(picked) ? picked : forecasts.agreed.lowest.date;
+  const breakdown = useMemo(
     () =>
-      buildForecast(briefing.book, {
-        view: "preview",
-        terms: [...briefing.agreedTerms, ...briefing.previewItems.filter((p) => !previewOff.includes(p.id)).map((p) => p.terms)],
+      dayBreakdown(book, {
+        date: selected,
+        agreedTerms: briefing.agreedTerms,
+        items: briefing.previewItems.map((p) => ({ id: p.id, label: p.toggleLabel, terms: p.terms, on: !off.includes(p.id) })),
         bankLines: briefing.bankLines,
       }),
-    [briefing, previewOff],
+    [book, briefing, off, selected],
   );
-
+  const short = (counterparty: string) => counterparty.replace(/ (Café|Packaging|Produce|Hotels)$/, "");
+  const planLabel = selectedItems.length === 1 ? `if ${short(selectedItems[0].counterparty)} agrees` : selectedItems.length === 2 ? "if both agree" : "if all agree";
+  const summary = selectedItems.length
+    ? `Lowest with ${selectedItems.length === briefing.previewItems.length && selectedItems.length === 2 ? "both" : "selected"}: ${formatGBP(plan.lowest.closingMinor)} ${dayName(plan.lowest.date)}`
+    : "All off: current forecast only";
   const matches = (row: { industry: string; project: string }) => (industry === "All" || row.industry === industry) && (project === "All" || row.project === project);
-  const recordedIds = new Set(briefing.events.map((e) => e.eventId));
-  const { forecasts } = briefing;
 
   return (
-    <div className={styles.page}>
-      <div className={styles.demoBar}>
-        <div className={`${styles.wrap} ${styles.demoInner}`}>
-          <span className={styles.demoTag}>Fictional demo data</span>
-          <div className={styles.demoGroup}>
-            <span className={styles.demoLabel}>Demo clock (London):</span>
-            {CLOCK_PRESETS.map((p) => (
-              <button key={p.at} type="button" className={`${styles.demoButton} ${clock === p.at ? styles.demoButtonActive : ""}`} onClick={() => setClock(p.at)}>
-                {p.label}
-              </button>
-            ))}
-            <input
-              aria-label="Set demo clock"
-              className={styles.demoInput}
-              type="datetime-local"
-              value={clock}
-              min="2026-12-04T08:00"
-              max="2026-12-11T23:59"
-              onChange={(e) => e.target.value && setClock(e.target.value)}
-            />
-          </div>
-          <div className={styles.demoGroup}>
-            <span className={styles.demoLabel}>Rehearse:</span>
-            {DEMO_STEPS.map((s) => (
-              <button key={s.id} type="button" disabled={busy} className={`${styles.demoButton} ${s.events.every((e) => recordedIds.has(e.eventId)) ? styles.demoButtonActive : ""}`} onClick={() => playStep(s)}>
-                {s.label}
-              </button>
-            ))}
-          </div>
-          <div className={styles.demoGroup}>
-            <button type="button" className={styles.demoButton} disabled={busy} onClick={replayLast}>
-              Replay last event
-            </button>
-            <button type="button" className={styles.demoButton} disabled={busy} onClick={simulateBank}>
-              Simulate bank feed
-            </button>
-            <button type="button" className={styles.demoButton} disabled={busy} onClick={reset}>
-              Reset demo
-            </button>
+    <div className="flex-1 bg-background">
+      <div className="mx-auto w-full max-w-[1280px] px-4 pb-20 md:px-8">
+        <TopBar
+          business={book.business.name}
+          dateLine={briefing.dateLine}
+          clock={clock}
+          busy={busy}
+          recordedIds={new Set(briefing.events.map((e) => e.eventId))}
+          onClock={setClock}
+          onStep={playStep}
+          onReplay={replayLast}
+          onBank={simulateBank}
+          onReset={reset}
+        />
+        <HiddenEventsNote count={briefing.hiddenEvents.count} earliest={briefing.hiddenEvents.earliest} onShow={setClock} />
+        {briefing.storage && !briefing.storage.persistent && (
+          <p className="mt-3 text-sm text-muted-foreground">Demo storage on this deployment is temporary: recorded asks and replies may reset. Connect Upstash Redis to keep them.</p>
+        )}
+        <Headline data={headline} notices={briefing.notices} onExplain={setExplain} />
+
+        <div className="mt-6 flex flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start">
+          <section className={cn(panel, "max-lg:order-2")} aria-labelledby="forecast-title">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+              <h2 id="forecast-title" className="text-base font-medium">
+                Cash forecast
+              </h2>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block w-4 border-t-2 border-chart-1" /> Current forecast
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block w-4 border-t-2 border-dashed border-chart-2" /> With selected actions
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block w-4 border-t border-dashed border-chart-3" /> Buffer
+                </span>
+              </div>
+            </div>
+            <div className="mt-3">
+              <ForecastChart
+                current={forecasts.agreed}
+                plan={plan}
+                showPlan={selectedItems.length > 0}
+                planLabel={planLabel}
+                minimumMinor={book.minimumBalanceMinor}
+                selected={selected}
+                onSelect={setPicked}
+              />
+            </div>
+            <div className="mt-3 border-t border-border pt-3">
+              <DayPicker dates={dates} selected={selected} onSelect={setPicked} belowBuffer={(d) => closeAt(forecasts.agreed, d) < book.minimumBalanceMinor} />
+            </div>
+            <details className="mt-3 border-t border-border pt-3">
+              <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">View daily figures</summary>
+              <ForecastTable baseline={forecasts.baseline} preview={plan} agreed={forecasts.agreed} onExplain={setExplain} />
+              <p className="mt-2 text-xs text-muted-foreground">
+                Forecast to {formatDay(plan.endDate > forecasts.agreed.endDate ? plan.endDate : forecasts.agreed.endDate)}
+                {(plan.extended ?? forecasts.agreed.extended) ? `, extended because ${(plan.extended ?? forecasts.agreed.extended)!.reason}` : ""}. Agreements move money between days; only bank data changes the
+                balance in the bank.
+              </p>
+            </details>
+          </section>
+
+          <div className="flex flex-col gap-6 max-lg:contents">
+            <section className={cn(panel, "max-lg:order-1")}>
+              <ActionToggles
+                items={briefing.previewItems}
+                agreed={briefing.agreedItems}
+                isOn={isOn}
+                onToggle={(id, on) => setOff((o) => (on ? o.filter((x) => x !== id) : [...o, id]))}
+                onOpen={setSheetSource}
+                summary={briefing.previewItems.length ? summary : briefing.movesSummary}
+              />
+              <div className="mt-5">
+                <DayBreakdownCard
+                  breakdown={breakdown}
+                  onOpen={setSheetSource}
+                  sourceFor={(id) => briefing.previewItems.find((p) => p.id === id)?.sourceId}
+                />
+              </div>
+            </section>
+            {briefing.followUps.length > 0 && (
+              <section className={cn(panel, "max-lg:order-3")}>
+                <FollowUps items={briefing.followUps} onOpen={setSheetSource} />
+              </section>
+            )}
           </div>
         </div>
-      </div>
 
-      <main className={styles.wrap}>
-        <header className={styles.header}>
-          <div>
-            <h1 className={styles.title}>Friday briefing · {briefing.book.business.name}</h1>
-            <p className={styles.subtitle}>
-              {briefing.book.business.location} · books and bank as at {formatInstant(briefing.asOf)} · demo clock {briefing.nowLabel}
-              {refreshing ? " · updating…" : ""}
-            </p>
-          </div>
-          <p className={`${styles.small} ${styles.muted}`}>Click any figure to see the dates, parties and invoices behind it.</p>
-        </header>
-
-        {briefing.hiddenEvents.count > 0 && (
-          <div className={styles.hiddenNote}>
-            {briefing.hiddenEvents.count} recorded event{briefing.hiddenEvents.count === 1 ? " is" : "s are"} dated after the demo clock and not shown yet.{" "}
-            <button type="button" className={styles.linkButton} onClick={() => briefing.hiddenEvents.earliest && setClock(briefing.hiddenEvents.earliest.slice(0, 16))}>
-              Move the clock to {briefing.hiddenEvents.earliest ? formatInstant(briefing.hiddenEvents.earliest) : "them"}
-            </button>
-          </div>
-        )}
-
-        <KpiRow kpis={briefing.kpis} onExplain={setExplain} />
-        <AlertList alerts={briefing.alerts} onExplain={setExplain} />
-
-        <section className={styles.section} aria-labelledby="actions-title">
-          <div className={styles.sectionHead}>
-            <h2 id="actions-title" className={styles.sectionTitle}>
-              Top actions
-            </h2>
-            <span className={styles.sectionHint}>Ordered by deadline, then cash impact. Deadlines come from payment runs, supplier deadlines and collection times.</span>
-          </div>
-          <div className={styles.actions}>
-            {briefing.recommendations.map((r) => (
-              <ActionCard key={r.id} rec={r} now={briefing.now} busy={busy} onRecord={record} />
-            ))}
-            {briefing.recommendations.length === 0 && <p className={styles.muted}>Nothing needs doing.</p>}
-          </div>
-        </section>
-
-        <section className={styles.section} aria-labelledby="forecast-title">
-          <div className={styles.sectionHead}>
-            <h2 id="forecast-title" className={styles.sectionTitle}>
-              Money in and out
-            </h2>
-            <span className={styles.sectionHint}>
-              Forecast to {formatDay(preview.endDate > forecasts.agreed.endDate ? preview.endDate : forecasts.agreed.endDate)}
-              {(preview.extended ?? forecasts.agreed.extended) ? ` (extended: ${(preview.extended ?? forecasts.agreed.extended)!.reason})` : ""}. Promises never change today&apos;s bank balance.
-            </span>
-          </div>
-          <div className={styles.forecastLayout}>
-            <div className={styles.card}>
-              <ForecastChart baseline={forecasts.baseline} agreed={forecasts.agreed} preview={preview} minimum={briefing.book.minimumBalanceMinor} />
-              <ForecastTable baseline={forecasts.baseline} preview={preview} agreed={forecasts.agreed} onExplain={setExplain} />
-            </div>
-            <div className={styles.card}>
-              <h3 className={styles.sectionTitle} style={{ fontSize: 16 }}>
-                What-if preview
-              </h3>
-              <p className={`${styles.small} ${styles.muted}`} style={{ margin: "4px 0 10px" }}>
-                Agreed terms always count. Tick what else to preview: open proposals, counteroffers and recommended asks. Only agreed terms reach the forecast.
-              </p>
-              <div className={styles.toggles}>
-                {briefing.previewItems.map((p) => (
-                  <label key={p.id} className={styles.toggle}>
-                    <input
-                      type="checkbox"
-                      checked={!previewOff.includes(p.id)}
-                      onChange={(e) => setPreviewOff((off) => (e.target.checked ? off.filter((x) => x !== p.id) : [...off, p.id]))}
-                    />
-                    <span>{p.label}</span>
-                  </label>
-                ))}
-                {briefing.previewItems.length === 0 && <span className={styles.muted}>Nothing open: the preview equals the agreed forecast.</span>}
-              </div>
-              <p className={styles.small} style={{ marginTop: 12 }}>
-                Preview lowest: <strong>{formatGBP(preview.lowest.closingMinor)}</strong> on {formatDay(preview.lowest.date)} · next Friday {formatGBP(preview.finalClosingMinor)}
-              </p>
-              <p className={styles.small}>
-                Agreed lowest: <strong>{formatGBP(forecasts.agreed.lowest.closingMinor)}</strong> on {formatDay(forecasts.agreed.lowest.date)} · gap to buffer{" "}
-                {formatGBP(Math.max(0, briefing.book.minimumBalanceMinor - forecasts.agreed.lowest.closingMinor))}
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <section className={styles.section} aria-labelledby="deals-title">
-          <div className={styles.sectionHead}>
-            <h2 id="deals-title" className={styles.sectionTitle}>
+        <section className="mt-12" aria-labelledby="deals-title">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="deals-title" className="text-base font-medium">
               Negotiations
             </h2>
-            <span className={styles.sectionHint}>
-              Proposed {formatGBP(briefing.dealTotals.proposedMinor)} · Agreed {formatGBP(briefing.dealTotals.agreedMinor)} · Settled by bank {formatGBP(briefing.dealTotals.settledMinor)}. Not on Cash Crew? Record
-              the reply or an existing off-platform agreement here.
+            <span className="text-xs text-muted-foreground">
+              Proposed {formatGBP(briefing.dealTotals.proposedMinor)} · Agreed {formatGBP(briefing.dealTotals.agreedMinor)} · Settled by bank {formatGBP(briefing.dealTotals.settledMinor)}
             </span>
           </div>
-          <div className={styles.card}>
-            <CasesTable cases={briefing.cases} busy={busy} onRecord={record} onExplain={setExplain} />
+          <div className={panel}>
+            <CasesTable cases={briefing.cases} busy={busy} onRecord={record} onExplain={setExplain} onOpen={setSheetSource} />
           </div>
         </section>
 
-        <section className={styles.section} aria-labelledby="who-title">
-          <div className={styles.sectionHead}>
-            <h2 id="who-title" className={styles.sectionTitle}>
-              Who owes what, and what you have to pay
+        <section className="mt-12" aria-labelledby="who-title">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3">
+            <h2 id="who-title" className="text-base font-medium">
+              Who owes you, and what you owe
             </h2>
-            <div className={styles.filters}>
+            <div className="flex flex-wrap gap-4">
               <FilterChips label="Industry" options={briefing.filters.industries} value={industry} onChange={setIndustry} />
               <FilterChips label="Project" options={briefing.filters.projects} value={project} onChange={setProject} />
             </div>
           </div>
-          <p className={`${styles.small} ${styles.muted}`} style={{ marginBottom: 8 }}>
-            Filters narrow these lists only. The company has one bank balance, so the forecast always covers everything.
-          </p>
-          <div className={styles.split}>
-            <div className={styles.card}>
-              <h3 className={styles.sectionTitle} style={{ fontSize: 16 }}>
-                Who owes you
-              </h3>
-              <ReceivablesTable rows={briefing.receivables.filter(matches)} onExplain={setExplain} />
+          <div className="grid gap-6">
+            <div className={panel}>
+              <h3 className="text-sm font-medium">Who owes you</h3>
+              <ReceivablesTable rows={briefing.receivables.filter(matches)} onExplain={setExplain} onOpen={setSheetSource} />
             </div>
-            <div className={styles.card}>
-              <h3 className={styles.sectionTitle} style={{ fontSize: 16 }}>
-                What you need to pay
-              </h3>
-              <PayablesTable rows={briefing.payables.filter(matches)} />
+            <div className={panel}>
+              <h3 className="text-sm font-medium">What you need to pay</h3>
+              <PayablesTable rows={briefing.payables.filter(matches)} onOpen={setSheetSource} />
             </div>
           </div>
+          <p className="mt-2 text-xs text-muted-foreground">Filters narrow these lists. The company has one bank balance, so the forecast always covers everything.</p>
         </section>
 
-        <section className={styles.section} aria-labelledby="agents-title">
-          <div className={styles.sectionHead}>
-            <h2 id="agents-title" className={styles.sectionTitle}>
-              How the plan was built
-            </h2>
-            <span className={styles.sectionHint}>Three agents read the books and each other&apos;s output. All money is calculated in whole pence by deterministic code.</span>
-          </div>
+        <section className="mt-12" aria-labelledby="agents-title">
+          <h2 id="agents-title" className="mb-3 text-base font-medium">
+            How the plan was built
+          </h2>
           <AgentsPanel agents={briefing.agents} />
         </section>
 
-        <p className={styles.fictional}>
-          All businesses, people, invoices, messages and amounts are fictional demo data. Likelihoods, the ±15% card-takings cushion and suggested deposit or credit limits are illustrative assumptions.
+        <p className="mt-12 text-xs text-muted-foreground">
+          All businesses, people, invoices, messages and amounts are fictional demo data. Likelihoods, the ±15% card-takings cushion and suggested deposits or credit limits are illustrative assumptions.
+          Money is calculated in whole pence.
         </p>
-      </main>
+      </div>
 
-      <Drawer explain={explain} onClose={() => setExplain(null)} />
-      <div className={styles.toasts} aria-live="polite">
+      <InvoiceSheet briefing={briefing} sourceId={sheetSource} onClose={() => setSheetSource(null)} busy={busy} onRecord={record} />
+      <ExplainSheet explain={explain} onClose={() => setExplain(null)} />
+      <div className="fixed right-4 bottom-4 z-[60] grid max-w-[min(420px,calc(100vw-32px))] gap-2" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`${styles.toast} ${t.error ? styles.toastError : ""}`}>
+          <div key={t.id} className={cn("rounded-md px-3.5 py-2.5 text-sm text-white shadow-lg", t.error ? "bg-destructive" : "bg-foreground")}>
             {t.text}
           </div>
         ))}

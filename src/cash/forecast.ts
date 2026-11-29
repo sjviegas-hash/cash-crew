@@ -190,6 +190,11 @@ export function buildForecast(book: CashBook, input: ForecastInput): Forecast {
   };
 }
 
+/** Closing balance on a date; after the forecast's last day the balance stays at its final close. */
+export function closeAt(forecast: Forecast, date: ISODate): Pence {
+  return forecast.days.find((d) => d.date === date)?.closingMinor ?? forecast.finalClosingMinor;
+}
+
 export function dayOf(forecast: Forecast, date: ISODate): ForecastDay | undefined {
   return forecast.days.find((d) => d.date === date);
 }

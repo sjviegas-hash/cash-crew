@@ -5,11 +5,11 @@ import { FRIDAY_BOOK } from "../fixtures/friday-grocer";
 import { formatGBP, isPence } from "../money";
 import { isAfter, isBefore, isISODate, isInstant, isWorkingDay, londonInstant, type Instant } from "../time";
 import type { BankLine, CashBook, DealEvent } from "../types";
-import { fileStore, withLock } from "./store";
+import { eventStore, storageInfo, withLock } from "./store";
 
 const LOCK = "cash-crew-store";
-export const dealEventStore = fileStore<DealEvent>("deal-events.jsonl");
-export const demoBankStore = fileStore<BankLine>("demo-bank-lines.jsonl");
+export const dealEventStore = eventStore<DealEvent>("deal-events");
+export const demoBankStore = eventStore<BankLine>("demo-bank-lines");
 
 /** The books in use. Replace the fixture with a real ledger adapter here. */
 export function activeBook(): CashBook {
@@ -44,6 +44,13 @@ export async function recordDealEvent(input: unknown): Promise<WriteResult> {
     }
     const check = checkDealEvent(event, { book, bankLines: await allBankLines(book), existing });
     if (!check.ok) return { status: check.status, body: { error: check.error } };
+    // Another instance may have written the same eventId since we read the list.
+    if (!(await dealEventStore.claim!(event.eventId))) {
+      const winner = (await dealEventStore.list()).find((e) => e.eventId === event.eventId);
+      return winner && !sameDealEvent(winner, event)
+        ? { status: 409, body: { error: `eventId '${event.eventId}' was already recorded with different content. Use a fresh eventId for a new decision.` } }
+        : { status: 200, body: { eventId: event.eventId, duplicate: true } };
+    }
     await dealEventStore.append(event);
     return { status: 201, body: { eventId: event.eventId, duplicate: false } };
   });
@@ -83,6 +90,7 @@ export async function recordDemoBankLine(input: unknown): Promise<BankWriteResul
     if (Math.abs(amountMinor) > outstanding) {
       return { status: 422, body: { error: `${formatGBP(Math.abs(amountMinor))} is more than the ${formatGBP(outstanding)} outstanding on ${sourceId}.` } };
     }
+    if (!(await demoBankStore.claim!(id))) return { status: 200, body: { id, duplicate: true } };
     await demoBankStore.append(line);
     return { status: 201, body: { id, duplicate: false } };
   });
@@ -105,5 +113,5 @@ export function parseDemoClock(at: unknown, book: CashBook = activeBook()): Inst
 export async function loadBriefing(at: unknown): Promise<Briefing> {
   const book = activeBook();
   const [events, demoBankLines] = await Promise.all([dealEventStore.list(), demoBankStore.list()]);
-  return buildBriefing({ book, events, demoBankLines, now: parseDemoClock(at, book) });
+  return { ...buildBriefing({ book, events, demoBankLines, now: parseDemoClock(at, book) }), storage: storageInfo() };
 }

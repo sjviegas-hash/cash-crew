@@ -1,11 +1,11 @@
 import { runCashflowAgent, type CashflowReport, type LiveAssessment, type PlanStep } from "./agents/cashflow";
-import { asOfDate, caseRegistry, findSource, findSupplier, outstandingMinor, party, settledMinor, settlingLines } from "./book";
+import { asOfDate, caseRegistry, findSource, findSupplier, outstandingMinor, party, settledMinor, settlingLines, shortName } from "./book";
 import { foldCases, type CaseState } from "./deals";
 import type { Diagnosis } from "./diagnosis";
 import { NETWORK_CASE_IDS } from "./fixtures/friday-grocer";
 import { buildForecast, slipHeadroom, type Forecast } from "./forecast";
 import { formatGBP, type Pence } from "./money";
-import { dayName, formatCountdown, formatDay, formatInstant, isAfter, type ISODate, type Instant } from "./time";
+import { dayName, formatCountdown, formatDay, formatDeadline, formatInstant, formatLongDate, isAfter, londonDate, londonTime, relativeDay, type ISODate, type Instant } from "./time";
 import type { BankLine, CashBook, DealEvent, DealStatus, Evidence, NegotiationKind, Terms } from "./types";
 
 export interface ExplainRow {
@@ -56,6 +56,8 @@ export interface Recommendation {
   agent: "Receivables" | "Payables" | "Cash flow";
   role: "primary" | "backup" | "live" | "advisory";
   title: string;
+  /** Owner-facing one-liner, e.g. "Collect £1,800 from Riverside Café". */
+  shortTitle: string;
   counterparty: string;
   sourceId: string;
   ask: string;
@@ -100,9 +102,25 @@ export interface CaseView {
 export interface PreviewItem {
   id: string;
   label: string;
+  /** "Collect Riverside early" / "Extend Cherwell payment" */
+  toggleLabel: string;
+  counterparty: string;
+  sourceId: string;
   status: "proposed" | "countered" | "recommended";
   terms: Terms;
   defaultOn: boolean;
+  deadline?: string;
+  urgency?: "soon" | "later" | "passed";
+  actBy?: Instant;
+}
+
+export interface AgreedItem {
+  caseId: string;
+  toggleLabel: string;
+  counterparty: string;
+  sourceId: string;
+  amountMinor: Pence;
+  effectiveDate: ISODate;
 }
 
 export interface ReceivableRow {
@@ -146,6 +164,42 @@ export interface AgentSummary {
   points: { label: string; detail: string; tone?: "good" | "warn" | "bad" }[];
 }
 
+export interface Headline {
+  tone: "bad" | "warn" | "good";
+  text: string;
+  /** text split around the amount so it can be emphasised: [before, amount, after] */
+  parts: [string, string, string];
+  /** e.g. "Projected close −£1,000 · Minimum buffer £2,000" */
+  detail: string;
+  closeMinor: Pence;
+  gapMinor: Pence;
+  minimumMinor: Pence;
+  date: ISODate;
+  bankMinor: Pence;
+  closeExplain: Explain;
+  bankExplain: Explain;
+  sources: Explain;
+}
+
+export interface Move {
+  id: string;
+  title: string;
+  deadline: string;
+  /** soon = within 24 hours of the demo clock */
+  urgency: "soon" | "later" | "passed";
+  support: string;
+  /** Short reason for follow-ups, e.g. "Missing PO". */
+  tag?: string;
+  rec: Recommendation;
+}
+
+export interface Notice {
+  id: string;
+  tone: Alert["tone"];
+  text: string;
+  sources: Explain;
+}
+
 export interface Briefing {
   book: CashBook;
   bankLines: BankLine[];
@@ -154,10 +208,17 @@ export interface Briefing {
   asOf: Instant;
   hiddenEvents: { count: number; earliest?: Instant };
   events: DealEvent[];
+  dateLine: string;
+  headline: Headline;
+  moves: Move[];
+  movesSummary: string;
+  followUps: Move[];
+  notices: Notice[];
   kpis: Kpi[];
   alerts: Alert[];
   forecasts: { baseline: Forecast; agreed: Forecast; preview: Forecast; plan: Forecast };
   agreedTerms: Terms[];
+  agreedItems: AgreedItem[];
   previewItems: PreviewItem[];
   recommendations: Recommendation[];
   cases: CaseView[];
@@ -165,6 +226,8 @@ export interface Briefing {
   payables: PayableRow[];
   agents: AgentSummary[];
   dealTotals: { proposedMinor: Pence; agreedMinor: Pence; settledMinor: Pence };
+  /** Set by the server: whether recorded events survive restarts on this deployment. */
+  storage?: { kind: "redis" | "file"; persistent: boolean };
   filters: { industries: string[]; projects: string[] };
 }
 
@@ -179,6 +242,7 @@ const networkHref = (caseId: string) =>
   (NETWORK_CASE_IDS as readonly string[]).includes(caseId) ? `/network?case=${encodeURIComponent(caseId)}` : undefined;
 
 const money = (p: Pence) => formatGBP(p);
+const possessive = (name: string) => `${name}\u2019s`;
 
 /** Build the Friday briefing. Events recorded after the demo clock are not yet known. */
 export function buildBriefing(input: BriefingInput): Briefing {
@@ -190,7 +254,7 @@ export function buildBriefing(input: BriefingInput): Briefing {
   const report = runCashflowAgent({ book, bankLines, now, cases });
 
   const recommendations = buildRecommendations(book, report, cases, now);
-  const previewItems = buildPreviewItems(cases, report);
+  const previewItems = buildPreviewItems(book, cases, report, now);
   const preview = buildForecast(book, {
     view: "preview",
     terms: [...agreedTermsOnly(cases), ...previewItems.filter((p) => p.defaultOn).map((p) => p.terms)],
@@ -198,6 +262,9 @@ export function buildBriefing(input: BriefingInput): Briefing {
   });
 
   const caseViews = caseRegistry(book).map((def) => buildCaseView(book, cases.get(def.caseId)!, bankLines, report));
+  const kpis = buildKpis(book, report, recommendations, now);
+  const alerts = buildAlerts(book, report, cases, recommendations, now);
+  const { moves, followUps } = buildMoves(book, report, recommendations, now);
   return {
     book,
     bankLines,
@@ -206,10 +273,28 @@ export function buildBriefing(input: BriefingInput): Briefing {
     asOf: book.asOf,
     hiddenEvents: { count: hidden.length, earliest: hidden.map((e) => e.recordedAt).sort()[0] },
     events: visible,
-    kpis: buildKpis(book, report, recommendations, now),
-    alerts: buildAlerts(book, report, cases, recommendations, now),
+    dateLine: `${formatLongDate(londonDate(now))} · ${londonTime(now)}`,
+    headline: buildHeadline(book, report, kpis, alerts),
+    moves,
+    movesSummary: summariseMoves(book, report, moves),
+    followUps,
+    notices: alerts
+      .filter((a) => a.id !== "shortfall" && a.id !== "plan" && a.id !== "clear")
+      .map((a) => ({ id: a.id, tone: a.tone, text: `${a.title}. ${a.body}`, sources: { title: a.title, summary: a.body, rows: a.sources } })),
+    kpis,
+    alerts,
     forecasts: { baseline: report.baseline, agreed: report.agreed, preview, plan: report.plan },
     agreedTerms: agreedTermsOnly(cases),
+    agreedItems: [...cases.values()]
+      .filter((c) => c.agreement)
+      .map((c) => ({
+        caseId: c.def.caseId,
+        toggleLabel: actionLabel(book, c.def.kind, c.def.counterpartyId),
+        counterparty: party(book, c.def.counterpartyId).name,
+        sourceId: c.def.sourceId,
+        amountMinor: c.agreement!.amountMinor,
+        effectiveDate: c.agreement!.effectiveDate,
+      })),
     previewItems,
     recommendations,
     cases: caseViews,
@@ -242,12 +327,24 @@ function agreedTermsOnly(cases: Map<string, CaseState>): Terms[] {
     }));
 }
 
-function buildPreviewItems(cases: Map<string, CaseState>, report: CashflowReport): PreviewItem[] {
+export function actionLabel(book: CashBook, kind: NegotiationKind, counterpartyId: string): string {
+  return kind === "collection" ? `Collect ${shortName(book, counterpartyId)} early` : `Extend ${shortName(book, counterpartyId)} payment`;
+}
+
+function buildPreviewItems(book: CashBook, cases: Map<string, CaseState>, report: CashflowReport, now: Instant): PreviewItem[] {
   const live: PreviewItem[] = [...cases.values()]
     .filter((c) => c.inFlight)
-    .map((c) => ({
+    .map((c) => {
+      const a = report.liveCases.find((x) => x.state === c);
+      return {
       id: `live:${c.def.caseId}`,
       label: `${c.inFlight!.status === "countered" ? "Counteroffer" : "Proposal"}: ${c.def.sourceId} ${money(c.inFlight!.amountMinor)} on ${formatDay(c.inFlight!.effectiveDate)}`,
+      toggleLabel: actionLabel(book, c.def.kind, c.def.counterpartyId),
+      counterparty: party(book, c.def.counterpartyId).name,
+      sourceId: c.def.sourceId,
+      deadline: a?.actBy ? `Act by ${formatDeadline(a.actBy, now)}` : undefined,
+      urgency: a?.actBy ? urgency(a.actBy, now) : undefined,
+      actBy: a?.actBy,
       status: c.inFlight!.status as "proposed" | "countered",
       terms: {
         caseId: c.def.caseId,
@@ -259,15 +356,23 @@ function buildPreviewItems(cases: Map<string, CaseState>, report: CashflowReport
         label: `${c.inFlight!.status} (${c.inFlight!.eventId})`,
       },
       defaultOn: true,
-    }));
+      };
+    });
   const drafts: PreviewItem[] = report.steps.map((s) => ({
     id: `plan:${s.candidate.caseId}`,
     label: `Recommended: ${s.candidate.sourceId} ${money(s.amountMinor)} to ${formatDay(s.candidate.toDate)}`,
+    toggleLabel: actionLabel(book, s.candidate.kind, s.candidate.counterpartyId),
+    counterparty: s.candidate.counterpartyName,
+    sourceId: s.candidate.sourceId,
+    deadline: `Act by ${formatDeadline(s.candidate.actBy, now)}`,
+    urgency: urgency(s.candidate.actBy, now),
+    actBy: s.candidate.actBy,
     status: "recommended" as const,
     terms: { caseId: s.candidate.caseId, sourceId: s.candidate.sourceId, kind: s.candidate.kind, amountMinor: s.amountMinor, effectiveDate: s.candidate.toDate, basis: "plan" as const, label: `Recommended ask` },
     defaultOn: true,
   }));
-  return [...live, ...drafts];
+  // Most urgent first: the order the owner should act in.
+  return [...live, ...drafts].sort((a, b) => Date.parse(a.actBy ?? "9999-12-31") - Date.parse(b.actBy ?? "9999-12-31"));
 }
 
 function stepRecommendation(book: CashBook, s: PlanStep, now: Instant, assumes: PlanStep[] = []): Recommendation {
@@ -284,6 +389,10 @@ function stepRecommendation(book: CashBook, s: PlanStep, now: Instant, assumes: 
       ? `Include ${money(s.amountMinor)} in ${c.counterpartyName}'s ${dayName(c.toDate)} payment run.${remaining > 0 ? ` The remaining ${money(remaining)} stays on ${formatDay(c.fromDate)}.` : ""}`
       : `Send a payment link for ${money(s.amountMinor)} to land on ${formatDay(c.toDate)}.${remaining > 0 ? ` The remaining ${money(remaining)} stays on ${formatDay(c.fromDate)}.` : ""}`
     : `Pay ${money(s.amountMinor)} on ${formatDay(c.toDate)} instead of ${formatDay(c.fromDate)}.${s.costMinor ? ` Costs ${money(s.costMinor)}.` : ""}`;
+  const today = asOfDate(book);
+  const shortTitle = isCollection
+    ? `Collect ${money(s.amountMinor)} from ${c.counterpartyName}`
+    : `Move ${possessive(shortName(book, c.counterpartyId))} ${money(s.amountMinor)} payment to ${relativeDay(c.toDate, today)}`;
   const evidenceText = isCollection
     ? `Owner asked ${c.counterpartyName} to pay ${money(s.amountMinor)} of ${c.sourceId} on ${formatDay(c.toDate)}.`
     : `Owner asked ${c.counterpartyName} to take ${money(s.amountMinor)} of ${c.sourceId} on ${formatDay(c.toDate)}.`;
@@ -292,6 +401,7 @@ function stepRecommendation(book: CashBook, s: PlanStep, now: Instant, assumes: 
     agent: isCollection ? "Receivables" : "Payables",
     role: s.role,
     title,
+    shortTitle,
     counterparty: c.counterpartyName,
     sourceId: c.sourceId,
     ask,
@@ -358,6 +468,7 @@ function liveRecommendation(book: CashBook, a: LiveAssessment, now: Instant, nex
     title: countered
       ? `Decide on ${name}'s counteroffer: ${money(e.amountMinor)} on ${formatDay(e.effectiveDate)}`
       : `Waiting for ${name}: ${money(e.amountMinor)} ${e.kind === "collection" ? "by" : "moved to"} ${formatDay(e.effectiveDate)}`,
+    shortTitle: countered ? `Accept ${possessive(name)} ${money(e.amountMinor)} offer` : `Waiting for ${name}`,
     counterparty: name,
     sourceId: e.sourceId,
     ask: countered
@@ -370,7 +481,7 @@ function liveRecommendation(book: CashBook, a: LiveAssessment, now: Instant, nex
     reason: countered
       ? `Accepting lifts the lowest balance from ${money(a.lowestWithoutMinor)} to ${money(a.lowestWithMinor)}.` +
         (a.remainingGapIfAcceptedMinor > 0
-          ? ` That still leaves ${money(a.remainingGapIfAcceptedMinor)} below your buffer${next ? `; next: ${next.title.toLowerCase()}` : ""}.`
+          ? ` That still leaves ${money(a.remainingGapIfAcceptedMinor)} below your buffer.${next ? ` Next: ${next.shortTitle}.` : ""}`
           : " That keeps you above your buffer.")
       : `${a.note} Estimated ${a.likelihoodPct}% chance: ${a.likelihoodBasis} (illustrative).`,
     impact: {
@@ -392,13 +503,22 @@ function liveRecommendation(book: CashBook, a: LiveAssessment, now: Instant, nex
   };
 }
 
-function diagnosisRecommendation(d: Diagnosis, now: Instant): Recommendation | null {
+function diagnosisRecommendation(book: CashBook, d: Diagnosis, now: Instant): Recommendation | null {
   if (!d.action) return null;
+  const shortTitle =
+    d.action.kind === "send_document"
+      ? `Send the ${d.primary === "missing_paperwork" && d.title.includes("delivery") ? "proof of delivery" : "PO"} to ${d.buyerName}`
+      : d.action.kind === "resolve_dispute"
+        ? `Resolve ${possessive(d.buyerName)} dispute`
+        : d.action.kind === "review_terms"
+          ? `Review ${possessive(shortName(book, d.buyerId))} terms before the next order`
+          : `Ask ${d.buyerName} why ${d.sourceId} is late`;
   return {
     id: `advice:${d.sourceId}`,
     agent: "Receivables",
     role: "advisory",
     title: `${d.action.label}: ${d.buyerName} ${d.sourceId}`,
+    shortTitle,
     counterparty: d.buyerName,
     sourceId: d.sourceId,
     ask: d.action.detail,
@@ -420,7 +540,7 @@ function buildRecommendations(book: CashBook, report: CashflowReport, cases: Map
   const live = report.liveCases
     .map((a) => liveRecommendation(book, a, now, steps[0] ?? backups[0]))
     .filter((r): r is Recommendation => r !== null);
-  const advice = report.receivables.diagnoses.map((d) => diagnosisRecommendation(d, now)).filter((r): r is Recommendation => r !== null);
+  const advice = report.receivables.diagnoses.map((d) => diagnosisRecommendation(book, d, now)).filter((r): r is Recommendation => r !== null);
   const all = [...live, ...steps, ...backups, ...advice];
   const delta = (r: Recommendation) => r.impact.afterMinor - r.impact.beforeMinor;
   const active = (r: Recommendation) => !isAfter(now, r.actBy);
@@ -621,7 +741,7 @@ function buildAlerts(book: CashBook, report: CashflowReport, cases: Map<string, 
       title: `${name} ${state.status === "countered" ? "offered" : "agreed"} ${money(reply.amountMinor)} of the ${money(asked)} asked${gap > 0 ? `: ${money(gap)} still to find` : ""}`,
       body:
         `${state.status === "countered" ? "If you accept, the" : "The"} lowest balance is ${money(book.minimumBalanceMinor - gap)}${gap > 0 ? `, ${money(gap)} below your buffer` : ""}.` +
-        (next ? ` Next feasible action: ${next.title} by ${formatInstant(next.actBy)}${next.minimumToKeepBufferMinor ? ` (at least ${money(next.minimumToKeepBufferMinor)})` : ""}.` : ""),
+        (next ? ` Next feasible action: ${next.shortTitle}${next.minimumToKeepBufferMinor ? ` (at least ${money(next.minimumToKeepBufferMinor)})` : ""}, act by ${formatDeadline(next.actBy, now)}.` : ""),
       sources: [{ ref: reply.sourceId, note: `${reply.eventId} at ${formatInstant(reply.recordedAt)}: "${reply.evidence}"` }],
     });
   }
@@ -636,8 +756,8 @@ function buildAlerts(book: CashBook, report: CashflowReport, cases: Map<string, 
       title: `${missed.label} without an agreement`,
       body:
         (missed.nextRun
-          ? `Next ${missed.counterpartyName} run: ${formatDay(missed.nextRun.date)} (closes ${formatInstant(missed.nextRun.cutoff)}), too late for ${report.need ? formatDay(report.need.date) : "the shortfall"}. `
-          : "") + (replacement ? `Next viable action: ${replacement.title} by ${formatInstant(replacement.actBy)}.` : "No other route lands in time."),
+          ? `Their next run is ${formatDay(missed.nextRun.date)} (closes ${formatInstant(missed.nextRun.cutoff)}), too late for ${report.need ? formatDay(report.need.date) : "the shortfall"}. `
+          : "") + (replacement ? `Next viable action: ${replacement.shortTitle}${replacement.ask.includes("payment link") ? " by payment link" : ""}, act by ${formatDeadline(replacement.actBy, now)}.` : "No other route lands in time."),
       sources: [{ ref: missed.sourceId, note: missed.label }],
     });
   }
@@ -649,7 +769,7 @@ function buildAlerts(book: CashBook, report: CashflowReport, cases: Map<string, 
       tone: "warn",
       issuedAt: now,
       title: `${party(book, state.def.counterpartyId).name} declined`,
-      body: next ? `Next feasible action: ${next.title} by ${formatInstant(next.actBy)}.` : "No other action lands in time.",
+      body: next ? `Next feasible action: ${next.shortTitle}, act by ${formatDeadline(next.actBy, now)}.` : "No other action lands in time.",
       sources: [{ ref: state.def.sourceId, note: `${state.latest!.eventId}: "${state.latest!.evidence}"` }],
     });
   }
@@ -781,3 +901,104 @@ function buildAgentSummaries(book: CashBook, report: CashflowReport): AgentSumma
   ];
 }
 
+
+
+function buildHeadline(book: CashBook, report: CashflowReport, kpis: Kpi[], alerts: Alert[]): Headline {
+  const f = report.agreed;
+  const breach = f.firstBreach;
+  const today = asOfDate(book);
+  const date = breach ? f.lowest.date : f.lowest.date;
+  const close = f.lowest.closingMinor;
+  const gap = Math.max(0, book.minimumBalanceMinor - close);
+  const day = relativeDay(date, today);
+  const shortfall = alerts.find((a) => a.id === "shortfall");
+  return {
+    tone: !breach ? "good" : close < 0 ? "bad" : "warn",
+    text: breach ? `${possessive(day)} cash is ${money(gap)} below your buffer.` : `Cash stays above your buffer all week.`,
+    parts: breach ? [`${possessive(day)} cash is `, money(gap), " below your buffer."] : ["Cash stays above your buffer all week.", "", ""],
+    detail: breach
+      ? `Projected close ${money(close)} \u00b7 Minimum buffer ${money(book.minimumBalanceMinor)}`
+      : `Lowest close ${money(close)} on ${day} \u00b7 Minimum buffer ${money(book.minimumBalanceMinor)}`,
+    closeMinor: close,
+    gapMinor: gap,
+    minimumMinor: book.minimumBalanceMinor,
+    date,
+    bankMinor: book.openingBalanceMinor,
+    closeExplain: { title: `What drives ${formatDay(date)}`, summary: `Projected close ${money(close)} with the terms agreed so far${gap ? `: ${money(gap)} below your buffer` : ""}.`, rows: linesOnDay(f, date) },
+    bankExplain: kpis.find((k) => k.id === "bank")!.explain,
+    sources: shortfall
+      ? { title: shortfall.title, summary: shortfall.body, rows: shortfall.sources }
+      : { title: "Lowest day", summary: `Lowest close ${money(close)} on ${formatDay(date)}.`, rows: linesOnDay(f, date) },
+  };
+}
+
+const FOLLOW_UP_TAG: Record<string, string> = {
+  missing_paperwork: "Missing PO",
+  dispute: "Disputed",
+  repeat_late_payment: "Repeat extensions",
+  payment_run_timing: "Payment-run timing",
+  unknown: "Reason unknown",
+};
+
+function urgency(actBy: Instant, now: Instant): Move["urgency"] {
+  const ms = Date.parse(actBy) - Date.parse(now);
+  return ms < 0 ? "passed" : ms <= 24 * 3_600_000 ? "soon" : "later";
+}
+
+function buildMoves(book: CashBook, report: CashflowReport, recs: Recommendation[], now: Instant): { moves: Move[]; followUps: Move[] } {
+  const today = asOfDate(book);
+  const steps = new Map([...report.steps, ...report.backups].map((s) => [`${s.role}:${s.candidate.caseId}`, s]));
+  const diagnoses = new Map(report.receivables.diagnoses.map((d) => [d.sourceId, d]));
+  const moves: Move[] = [];
+  const followUps: Move[] = [];
+  for (const rec of recs) {
+    const base = { id: rec.id, deadline: `Act by ${formatDeadline(rec.actBy, now)}`, urgency: urgency(rec.actBy, now), rec };
+    const step = steps.get(rec.id);
+    if (step && rec.role === "primary") {
+      const c = step.candidate;
+      const remaining = c.maxMinor - step.amountMinor;
+      moves.push({
+        ...base,
+        title: rec.shortTitle,
+        support:
+          c.kind === "collection"
+            ? (c.route === "payment_run"
+                ? `Ask them to add it to ${possessive(dayName(c.toDate))} payment run.`
+                : `Send a payment link so it lands ${relativeDay(c.toDate, today)}.`) +
+              (remaining > 0 ? ` The other ${money(remaining)} still arrives ${relativeDay(c.fromDate, today)}.` : "")
+            : `Pay on ${formatDay(c.toDate)} instead of ${dayName(c.fromDate)}. ${c.severity === "none" ? "No fee and no supply risk." : c.consequences.slice(0, 2).join("; ") + "."}`,
+      });
+    } else if (rec.role === "live") {
+      const countered = rec.primaryEvent?.status === "agreed";
+      moves.push({
+        ...base,
+        title: rec.shortTitle,
+        support: countered
+          ? rec.reason
+          : `${money(rec.amountMinor)} for ${rec.sourceId} asked; record their reply when it comes in.`,
+      });
+    } else if (step && rec.role === "backup") {
+      const c = step.candidate;
+      followUps.push({
+        ...base,
+        tag: "Backup",
+        title: rec.shortTitle,
+        support: `Only if ${step.backupFor ? caseName(book, step.backupFor) : "the main ask"} says no.${step.lastResort ? ` Last resort: ${c.consequences[0]}.` : ""}`,
+      });
+    } else if (rec.role === "advisory") {
+      const d = diagnoses.get(rec.sourceId);
+      followUps.push({ ...base, tag: d ? FOLLOW_UP_TAG[d.primary] : undefined, title: rec.shortTitle, support: d?.action?.impactNote ?? rec.impact.note });
+    }
+  }
+  return { moves, followUps };
+}
+
+function summariseMoves(book: CashBook, report: CashflowReport, moves: Move[]): string {
+  if (!report.need) return moves.length ? "Open negotiations" : "Nothing needs to move this week.";
+  const day = relativeDay(report.plan.lowest.date, asOfDate(book));
+  const covered = report.plan.lowest.closingMinor >= book.minimumBalanceMinor;
+  const [lead, lift, leave] = moves.length === 1 ? ["This", "lifts", "leaves"] : [moves.length === 2 ? "Together these two" : "Together these", "lift", "leave"];
+  return covered
+    ? `${lead} ${lift} ${day} to ${money(report.plan.lowest.closingMinor)}, above your buffer.`
+    : `${lead} still ${leave} ${day} ${money(report.remainingGapMinor)} short.`;
+}

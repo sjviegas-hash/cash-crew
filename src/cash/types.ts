@@ -37,6 +37,8 @@ export interface ExtensionRequest {
 export interface Buyer {
   id: string;
   name: string;
+  /** How the owner refers to them in a sentence, e.g. "Cherwell". Defaults to name. */
+  shortName?: string;
   industry: string;
   contact: string;
   /** Batched payment runs. Empty when the buyer pays individually. */
@@ -53,6 +55,7 @@ export interface Buyer {
 export interface Supplier {
   id: string;
   name: string;
+  shortName?: string;
   industry: string;
   contact: string;
   critical: boolean;
