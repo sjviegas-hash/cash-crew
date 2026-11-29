@@ -295,3 +295,31 @@ describe("counterparty view", () => {
     }
   });
 });
+
+describe("demo ledger fallback (cash ledger not on this build)", () => {
+  const notFound = (async () => new Response("<html>404</html>", { status: 404, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+  const demoCtx = { origin: "http://test", fetchImpl: notFound };
+
+  it("records in the labelled in-process demo ledger and never claims the briefing was updated", async () => {
+    await negotiationAction(demoCtx, { caseId: "collect-riverside", action: "propose" });
+    const res = (await negotiationAction(demoCtx, { caseId: "collect-riverside", action: "reply", text: COUNTER })) as { body: { snapshot: NetworkSnapshot } };
+    expect(res.body.snapshot.ledger.target).toBe("demo");
+    const events = caseView(res.body.snapshot, "collect-riverside").events;
+    expect(events.map((e) => [e.state, e.target])).toEqual([
+      ["acknowledged", "demo"],
+      ["acknowledged", "demo"],
+    ]);
+    expect(events.every((e) => !/Saved to briefing/.test(e.label) && /demo ledger/.test(e.label))).toBe(true);
+    expect(listDemoEvents().map((e) => e.status)).toEqual(["proposed", "countered"]);
+  });
+
+  it("simulates a lost acknowledgement on the demo ledger too, and the retry is recorded once", async () => {
+    await negotiationAction(demoCtx, { caseId: "extend-packaging", action: "propose" });
+    await demoAction(demoCtx, { action: "fault", mode: "lost-ack" });
+    const res = (await negotiationAction(demoCtx, { caseId: "extend-packaging", action: "reply", text: "Friday 11th is fine for PKG-209." })) as { body: { snapshot: NetworkSnapshot } };
+    const entry = caseView(res.body.snapshot, "extend-packaging").events.at(-1)!;
+    expect(entry.state).toBe("failed");
+    await negotiationAction(demoCtx, { caseId: "extend-packaging", action: "retry", eventId: entry.event.eventId });
+    expect(listDemoEvents().filter((e) => e.eventId === entry.event.eventId)).toHaveLength(1);
+  });
+});

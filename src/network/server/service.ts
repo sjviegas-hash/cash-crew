@@ -12,8 +12,8 @@ import { applyIou, availableToLend, iouStatus, outstanding, type IouAction } fro
 import { applySurplus, explainBest, featured, heldKg, rankCandidates, surplusKg, type SurplusAction } from "../domain/surplus";
 import { VINE_TOMATO_BENCHMARK } from "../domain/benchmark";
 import { formatInstant, isAfter, isBefore, londonClock, londonDate, londonInstant, maxInstant, parseClock, zoneLabel, type Instant } from "../domain/time";
-import { clearDemoLedger } from "./demoLedger";
-import { flushCase, forgetProbe, resolveTarget, type FaultMode, type OutboxEntry, type Target, type WriterConfig } from "./eventWriter";
+import { clearDemoLedger, listDemoEvents } from "./demoLedger";
+import { flushCase, forgetProbe, ledgerHeaders, resolveTarget, type FaultMode, type OutboxEntry, type Target, type WriterConfig } from "./eventWriter";
 import type { JsonResult } from "./http";
 import { getStore, resetStore } from "./store";
 
@@ -43,15 +43,18 @@ export function writerConfig(ctx: RequestContext): WriterConfig {
 
 /** Pull events other screens wrote (e.g. Today) into the threads, so both screens show one history. */
 async function syncFromLedger(cfg: WriterConfig): Promise<boolean> {
-  const { url } = await resolveTarget(cfg);
+  const { target, url } = await resolveTarget(cfg);
   let events: DealEvent[];
-  try {
-    const res = await (cfg.fetchImpl ?? fetch)(url, { cache: "no-store", signal: AbortSignal.timeout(1_500) });
-    const body = (await res.json()) as { events?: DealEvent[] };
-    if (!Array.isArray(body.events)) return false;
-    events = body.events;
-  } catch {
-    return false;
+  if (target === "demo") events = listDemoEvents();
+  else {
+    try {
+      const res = await (cfg.fetchImpl ?? fetch)(url, { headers: ledgerHeaders(), cache: "no-store", signal: AbortSignal.timeout(1_500) });
+      const body = (await res.json()) as { events?: DealEvent[] };
+      if (!Array.isArray(body.events)) return false;
+      events = body.events;
+    } catch {
+      return false;
+    }
   }
   const store = getStore();
   for (const id of CASE_IDS) store.cases[id] = importLedgerEvents(store.cases[id], CASES[id], events);
@@ -137,7 +140,7 @@ export async function buildSnapshot(ctx: RequestContext) {
       target: target.target as Target,
       url: target.url,
       reason: target.reason,
-      displayCheck: target.target === "live" ? "Open Today to check the briefing numbers." : "Pending: the cash ledger isn't on this build, so events go to the labelled demo ledger.",
+      displayCheck: target.target === "live" ? "Open Today to check the briefing numbers." : "Pending: the cash ledger isn't reachable from this build, so events go to the labelled in-memory demo ledger.",
     },
     fault: store.fault as FaultMode,
     todayHref: `/?at=${encodeURIComponent(londonClock(now))}`,
@@ -298,7 +301,7 @@ export async function demoAction(ctx: RequestContext, body: Record<string, unkno
       const demo = clearDemoLedger();
       let cashLedger = "not touched";
       if (target.target === "live") {
-        const res = await (cfg.fetchImpl ?? fetch)(`${cfg.liveUrl}?confirm=reset-demo`, { method: "DELETE", signal: AbortSignal.timeout(2_000) }).catch(() => null);
+        const res = await (cfg.fetchImpl ?? fetch)(`${cfg.liveUrl}?confirm=reset-demo`, { method: "DELETE", headers: ledgerHeaders(), signal: AbortSignal.timeout(2_000) }).catch(() => null);
         cashLedger = res?.ok ? "demo events cleared" : "could not be cleared";
       }
       forgetProbe();
