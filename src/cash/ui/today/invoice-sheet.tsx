@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -17,6 +18,30 @@ function Row({ label, children, tone }: { label: string; children: React.ReactNo
       <span className="shrink-0 text-muted-foreground">{label}</span>
       <span className={cn("text-right", tone === "bad" && "text-destructive")}>{children}</span>
     </div>
+  );
+}
+
+/** Ready-to-send message for the ask, with a copy button. */
+function DraftBox({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () =>
+    navigator.clipboard?.writeText(text).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      },
+      () => undefined,
+    );
+  return (
+    <section className="mt-6">
+      <div className="flex items-center justify-between gap-4">
+        <h4 className="text-sm font-medium">Message to send</h4>
+        <Button size="sm" variant="outline" onClick={copy}>
+          {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+      <p className="mt-1.5 rounded-md border border-border bg-muted/40 p-3 text-sm whitespace-pre-wrap">{text}</p>
+    </section>
   );
 }
 
@@ -90,6 +115,8 @@ export function InvoiceSheet({ briefing, sourceId, onClose, busy, onRecord }: { 
                 {receivable?.movedNote && <Row label="Agreed">{receivable.movedNote}</Row>}
                 {payable?.movedNote && <Row label="Agreed">{payable.movedNote}</Row>}
               </div>
+
+              {action?.draft && <DraftBox key={action.id} text={action.draft} />}
 
               {reason && (
                 <section className="mt-6">

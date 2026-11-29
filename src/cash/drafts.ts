@@ -28,7 +28,7 @@ export function adviceDraft(book: CashBook, d: Diagnosis): string | undefined {
   const issue = book.receivables.find((r) => r.id === d.sourceId)?.issue;
   switch (d.action?.kind) {
     case "send_document":
-      return letter(book, d.buyerName, `Please find ${issue && "document" in issue ? issue.document : "the missing document"} attached for ${owed}. Could you confirm when it will be paid?`);
+      return letter(book, d.buyerName, `Please find ${issue && "document" in issue ? issue.document : "the missing document"} attached. Could you confirm when ${owed} will be paid?`);
     case "resolve_dispute":
       return letter(book, d.buyerName, `Sorry about the problem with ${owed}. We can send the signed delivery note or credit the affected items, whichever you prefer. Could you let us know so the rest can be paid?`);
     case "confirm_reason":

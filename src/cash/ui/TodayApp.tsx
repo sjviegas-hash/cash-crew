@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import type { Briefing, EventDraft, Explain } from "../briefing";
 import type { DemoStep } from "../demo";
@@ -9,10 +10,13 @@ import { buildForecast, closeAt } from "../forecast";
 import { formatGBP } from "../money";
 import { dayName, formatDay } from "../time";
 import type { DealEvent } from "../types";
+import { badCaseForecasts } from "../scenario";
+import type { AgentView } from "../server/agents";
 import { dayBreakdown } from "../whatif";
 import { postBankLine, postDealEvent, resetDemoData, type ApiResult } from "./client";
 import { AgentsPanel, CasesTable, FilterChips, ForecastTable, PayablesTable, ReceivablesTable } from "./parts";
 import { ActionToggles, DayBreakdownCard } from "./today/actions-panel";
+import { AgentNetwork } from "./today/agent-network";
 import { ExplainSheet } from "./today/explain-sheet";
 import { DayPicker, ForecastChart, forecastDates } from "./today/forecast-chart";
 import { InvoiceSheet } from "./today/invoice-sheet";
@@ -27,7 +31,7 @@ function ownerEventId(d: EventDraft, now: string) {
 
 const panel = "rounded-lg border border-border bg-background p-5";
 
-export default function TodayApp({ briefing, clock }: { briefing: Briefing; clock: string }) {
+export default function TodayApp({ briefing, clock, agents }: { briefing: Briefing; clock: string; agents: AgentView }) {
   const router = useRouter();
   const [explain, setExplain] = useState<Explain | null>(null);
   const [sheetSource, setSheetSource] = useState<string | null>(null);
@@ -37,6 +41,7 @@ export default function TodayApp({ briefing, clock }: { briefing: Briefing; cloc
   const [project, setProject] = useState("All");
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [busy, setBusy] = useState(false);
+  const [badCase, setBadCase] = useState(false);
   const [, startTransition] = useTransition();
   const toastId = useRef(0);
 
@@ -126,13 +131,16 @@ export default function TodayApp({ briefing, clock }: { briefing: Briefing; cloc
     refresh();
   };
 
-  const { book, forecasts, headline } = briefing;
+  const scenario = useMemo(() => (badCase ? badCaseForecasts(briefing) : null), [badCase, briefing]);
+  const { headline } = briefing;
+  const book = scenario?.book ?? briefing.book;
+  const forecasts = scenario?.forecasts ?? briefing.forecasts;
   const isOn = (id: string) => !off.includes(id);
   const selectedItems = briefing.previewItems.filter((p) => isOn(p.id));
   const plan = useMemo(
     () => buildForecast(book, { view: "preview", terms: [...briefing.agreedTerms, ...selectedItems.map((p) => p.terms)], bankLines: briefing.bankLines }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [briefing, off],
+    [briefing, off, book],
   );
   const dates = forecastDates(forecasts.agreed, plan);
   const selected = picked && dates.includes(picked) ? picked : forecasts.agreed.lowest.date;
@@ -192,6 +200,11 @@ export default function TodayApp({ briefing, clock }: { briefing: Briefing; cloc
                 </span>
               </div>
             </div>
+            <label className="mt-2 flex w-fit cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <Switch size="sm" checked={badCase} onCheckedChange={setBadCase} />
+              Bad case: forecast card takings come in at the low end
+              {scenario && <span className="text-destructive">{formatGBP(-scenario.shortfallMinor)} this week; the headline and asks still use the expected case</span>}
+            </label>
             <div className="mt-3">
               <ForecastChart
                 current={forecasts.agreed}
@@ -242,6 +255,16 @@ export default function TodayApp({ briefing, clock }: { briefing: Briefing; cloc
             )}
           </div>
         </div>
+
+        <AgentNetwork
+          initial={agents}
+          now={briefing.now}
+          onDone={(at, text) => {
+            toast(text);
+            setClock(at);
+          }}
+          onError={(text) => toast(text, true)}
+        />
 
         <section className="mt-12" aria-labelledby="deals-title">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">

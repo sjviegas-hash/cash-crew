@@ -2,6 +2,7 @@ import { runCashflowAgent, type CashflowReport, type LiveAssessment, type PlanSt
 import { asOfDate, caseRegistry, findSource, findSupplier, outstandingMinor, party, settledMinor, settlingLines, shortName } from "./book";
 import { foldCases, type CaseState } from "./deals";
 import type { Diagnosis } from "./diagnosis";
+import { adviceDraft, askText, letter } from "./drafts";
 import { NETWORK_CASE_IDS } from "./fixtures/friday-grocer";
 import { buildForecast, slipHeadroom, type Forecast } from "./forecast";
 import { formatGBP, type Pence } from "./money";
@@ -77,6 +78,8 @@ export interface Recommendation {
   /** Event the owner records when the ask has been sent or a counteroffer is accepted. */
   primaryEvent?: EventDraft & { buttonLabel: string };
   secondaryEvent?: EventDraft & { buttonLabel: string };
+  /** Message the owner can copy and send. */
+  draft?: string;
   lastResort: boolean;
 }
 
@@ -427,6 +430,7 @@ function stepRecommendation(book: CashBook, s: PlanStep, now: Instant, assumes: 
     evidence: c.evidence,
     caseId: c.caseId,
     networkHref: networkHref(c.caseId),
+    draft: letter(book, c.counterpartyName, askText(c, s.amountMinor)),
     primaryEvent: {
       buttonLabel: "Mark ask as sent",
       caseId: c.caseId,
@@ -495,6 +499,7 @@ function liveRecommendation(book: CashBook, a: LiveAssessment, now: Instant, nex
     evidence: [{ label: countered ? "Counteroffer" : "Proposal", detail: `${e.eventId} at ${formatInstant(e.recordedAt)}: ${e.evidence}` }],
     caseId: e.caseId,
     networkHref: networkHref(e.caseId),
+    draft: countered ? letter(book, name, `Thanks, ${money(e.amountMinor)} of ${e.sourceId} on ${formatDay(e.effectiveDate)} works for us.`) : undefined,
     primaryEvent: countered
       ? { ...draft("agreed", `Owner accepted ${name}'s counteroffer of ${money(e.amountMinor)} (${e.eventId}).`), buttonLabel: `Accept ${money(e.amountMinor)}` }
       : undefined,
@@ -530,6 +535,7 @@ function diagnosisRecommendation(book: CashBook, d: Diagnosis, now: Instant): Re
     impact: { beforeMinor: 0, afterMinor: 0, date: d.expectedDate ?? d.dueDate, note: d.action.impactNote },
     consequences: [],
     evidence: d.evidence,
+    draft: adviceDraft(book, d),
     lastResort: false,
   };
 }
