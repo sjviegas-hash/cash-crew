@@ -1,0 +1,285 @@
+/* Lower sections (daily figures, negotiations, ledgers, agents). Tokens come from globals.css. */
+
+.tableWrap {
+  overflow-x: auto;
+  margin-top: 8px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.table th,
+.table td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.num {
+  text-align: right !important;
+  white-space: nowrap;
+}
+
+.figure {
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 4px;
+}
+
+.figure:hover {
+  text-decoration-color: var(--foreground);
+}
+
+.party {
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  color: var(--foreground);
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 4px;
+}
+
+.party:hover {
+  text-decoration-color: var(--foreground);
+}
+
+.neg {
+  color: var(--destructive);
+}
+
+.belowBuffer td {
+  background: #fbf3f2;
+}
+
+.rowWeekend td {
+  color: var(--muted-foreground);
+}
+
+.small {
+  font-size: 12px;
+}
+
+.muted {
+  color: var(--muted-foreground);
+}
+
+.details {
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.details summary {
+  cursor: pointer;
+  color: var(--muted-foreground);
+}
+
+.details summary:hover {
+  color: var(--foreground);
+}
+
+.evidence {
+  margin: 6px 0 0 18px;
+  display: grid;
+  gap: 2px;
+}
+
+.form {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+  align-items: end;
+  font-size: 13px;
+}
+
+.form label {
+  display: grid;
+  gap: 3px;
+  color: var(--muted-foreground);
+}
+
+.form input,
+.form select {
+  font: inherit;
+  font-size: 14px;
+  padding: 6px 8px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  color: var(--foreground);
+  background: var(--background);
+}
+
+.formWide {
+  grid-column: span 3;
+}
+
+.button {
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-radius: var(--radius);
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+
+.button:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.buttonSecondary {
+  background: var(--background);
+  color: var(--foreground);
+  border-color: var(--input);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.filterChip {
+  border: 1px solid var(--border);
+  background: var(--background);
+  border-radius: var(--radius);
+  padding: 2px 9px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--muted-foreground);
+}
+
+.filterChipOn {
+  background: var(--foreground);
+  border-color: var(--foreground);
+  color: var(--background);
+}
+
+.agents {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+}
+
+.agentName {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.agentHeadline {
+  font-weight: 500;
+  margin: 2px 0 10px;
+}
+
+.agentPoints {
+  list-style: none;
+  font-size: 13px;
+}
+
+.agentPoints li {
+  border-top: 1px solid var(--border);
+  padding: 7px 0;
+}
+
+.pointGood strong,
+.pointPlain strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.pointWarn strong {
+  color: var(--warning);
+  font-weight: 500;
+}
+
+.pointBad strong {
+  color: var(--destructive);
+  font-weight: 500;
+}
+
+@media (max-width: 1100px) {
+  .agents {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .form {
+    grid-template-columns: 1fr 1fr;
+  }
+  .formWide {
+    grid-column: 1 / -1;
+  }
+  .stack thead {
+    display: none;
+  }
+  .stack tr {
+    display: block;
+    border-bottom: 1px solid var(--border);
+    padding: 6px 0;
+  }
+  .stack td {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: none;
+    padding: 3px 2px;
+    text-align: right;
+  }
+  .stack td[data-label=""] {
+    display: block;
+    text-align: left;
+  }
+  .stack td[data-label=""]::before {
+    display: none;
+  }
+  .stack td::before {
+    content: attr(data-label);
+    color: var(--muted-foreground);
+    font-size: 12px;
+    text-align: left;
+    flex-shrink: 0;
+  }
+  .belowBuffer td {
+    background: none;
+  }
+  .belowBuffer {
+    background: #fbf3f2;
+  }
+}

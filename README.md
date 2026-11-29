@@ -1,3 +1,62 @@
 # Cash Crew
 
 Working-capital assistant for small businesses: a Friday cash briefing, agents that plan collections and supplier payments, and a network for agreeing payment terms with counterparties.
+
+## Getting started
+
+Requires Node.js 22.12 or later (see `.nvmrc`) and npm.
+
+```bash
+npm install
+npm run dev      # http://localhost:3000
+npm test         # Vitest
+npm run lint
+npm run build
+```
+
+Built with Next.js (App Router, TypeScript, `src/` layout), Tailwind CSS v4, shadcn/ui (Sheet, Switch, Chart) and Recharts.
+
+## Today: the Friday briefing (`/`)
+
+Fictional demo: **Fennel & Fig Grocers**, an independent Oxford grocer that sells to local businesses. The demo clock starts at Friday 4 December 2026, 08:00 (Europe/London). The opening bank balance is £10,000 and the owner's minimum buffer is £2,000. All money is integer pence.
+
+| Day | In | Out | Close (books only) |
+| --- | ---: | ---: | ---: |
+| Fri 4 Dec | £3,000 | £4,500 | £8,500 |
+| Sat/Sun | £0 | £0 | £8,500 |
+| Mon 7 Dec | £2,000 | £6,000 | £4,500 |
+| Tue 8 Dec | £0 | £5,500 | **−£1,000** |
+| Wed 9 Dec | £4,500 | £1,000 | £2,500 |
+| Thu 10 Dec | £2,500 | £1,500 | £3,500 |
+| Fri 11 Dec | £4,000 | £2,500 | £5,000 |
+
+- **Forecast** (`src/cash/forecast.ts`): baseline, what-if, and the current forecast built from agreed terms. A move takes an amount off its original date and puts the same amount on the new date. Bank data is the only thing that settles an invoice. The forecast runs through the last changed payment date.
+- **Agents** (`src/cash/agents/`): *Receivables* (who can pay before the shortfall, by which payment run or payment link, and why invoices are late), *Payables* (which bills can move, fees, discounts, critical suppliers, shipment dependencies), and *Cash flow* (first breach, gap plus a cushion, and the combination that covers it).
+- **Act by**: deadlines come from buyer payment runs (Riverside's Monday run closes Fri 12:00), supplier response deadlines and latest collection times. After 12:00 without an agreement, Riverside switches to a same-day payment link and a backup appears.
+- **Why is this late?** Disputes, missing PO, payment-run timing, repeat late payment with extension requests (terms review, no immediate cash impact), and unknown reasons, which are flagged for the owner to confirm.
+
+### Demo steps
+
+1. `npm run dev`, open http://localhost:3000. The headline reads *"Tuesday's cash is £3,000 below your buffer."*
+2. Beside the forecast, switch **Collect Riverside early** and **Extend Cherwell payment** on or off. Tuesday's breakdown shows −£1,000 + £1,800 + £1,500 = £2,300, which is £300 above the £2,000 buffer. The bank balance stays £10,000.
+3. Click **Riverside Café** to open its invoice sheet (RIV-1042): reason, noon deadline, evidence and **Mark ask as sent**.
+4. Open **Demo controls** and set the clock to **Fri 12:01**. The Monday run has closed, so Riverside moves to a payment link (act by 15:00 Monday) with Jericho Deli as a backup.
+5. Reset, then rehearse: *08:10 Owner sends both asks* → *08:45 Cherwell agrees* → *09:05 Riverside counters £1,000*. The counteroffer shows only in the what-if until you accept it from Riverside's sheet. After that the headline reads *"Tuesday's cash is £500 below your buffer"* (projected close £1,500) and Jericho Deli £800 becomes the next move.
+6. **Replay last event** is ignored as a duplicate. Refresh, or restart the server, and the agreements persist.
+
+## Deal events API (shared with the Network branch)
+
+`POST /api/deal-events` accepts one JSON object per event:
+
+```json
+{"eventId":"demo-riv-counter-01","caseId":"collect-riverside","sourceId":"RIV-1042","kind":"collection","status":"countered","amountMinor":100000,"effectiveDate":"2026-12-07","recordedAt":"2026-12-04T09:05:00Z","evidence":"We can send £1,000 on Monday and pay the rest Wednesday."}
+```
+
+- `201 {"eventId","duplicate":false}` for a new event. `200 … "duplicate":true` for an identical replay.
+- `409` when an `eventId` is reused with different content, or for a stale reply that is older than the case's latest event.
+- `400` or `422` with `{"error"}` for an invalid shape, non-integer pence, a `settled` status (only bank data settles), a case/source mismatch, dates that don't apply, or an amount above the outstanding balance.
+- `GET /api/deal-events` returns `{"events":[…]}` in recorded order.
+- `DELETE /api/deal-events?confirm=reset-demo` resets the demo data.
+- Cases: `collect-riverside` (RIV-1042, `collection`) and `extend-packaging` (PKG-209, `supplier_extension`). Network links use `/network?case=…`.
+
+Demo data persists in `.data/` (git-ignored). Set `CASH_CREW_DATA_DIR` to move it.
