@@ -13,6 +13,7 @@ import { rankCandidates, seedSurplus, type SurplusState } from "@/network/domain
 import type { NetworkSnapshot } from "@/network/server/service";
 import { interpret, parseDate, parseInstruction, parseMoney, privateLeak } from "./assistant";
 import { buildDesk, pendingRevision, type DeskInputs } from "./items";
+import { currentEffects, longForecast } from "./local";
 import { rankUrgent, urgencyScore } from "./rank";
 import { assistContext, buildRevision } from "./revise";
 import { chartPoints } from "./series";
@@ -89,8 +90,10 @@ describe("Friday 08:00 desk", () => {
         ["NGT-310", "assets", "receivables", "Invoice", "New"],
         ["OCK-221", "assets", "receivables", "Invoice", "New"],
         ["PKG-209", "liabilities", "payables", "Invoice", "New"],
+        ["RBF-2207", "liabilities", "debt", "Debt extension", "New"],
         ["RIV-1042", "assets", "receivables", "Invoice", "New"],
         ["SBS-061", "assets", "receivables", "Invoice", "New"],
+        ["VFP-TOM-PRICE", "assets", "inventory", "Renegotiation", "New"],
       ].sort(),
     );
     expect(desk.items.some((i) => i.id === "JDL-0588")).toBe(false);
@@ -255,5 +258,52 @@ describe("ranking and chart", () => {
     ]);
     expect(weeks[0]).toMatchObject({ currentMinor: gbp(-1_000), inMinor: gbp(7), outMinor: gbp(14) });
     expect(chartPoints(days, 14, "daily")).toHaveLength(14);
+  });
+});
+
+describe("renegotiation and debt extension", () => {
+  const ev = (itemId: string, seq: number, hhmm: string, e: Partial<ItemEvent>): ItemEvent => ({ id: `${itemId}-${seq}`, itemId, at: at(hhmm), seq, kind: "note", actor: "crew", text: "", ...e }) as ItemEvent;
+
+  it("finds the market price and suggests asking Vale Fresh for less", () => {
+    const item = buildDesk(inputs()).items.find((i) => i.id === "VFP-TOM-PRICE")!;
+    expect(item.proposal?.summary).toBe("Ask for £1.35/kg from Mon 14 Dec, saving £30 a week");
+    expect(item.thread[0].text).toContain("Defra's wholesale price has been £1.30/kg in the last 3 reports (26 Oct, 9 Nov, 23 Nov), so you're paying 19% over market.");
+    expect(item.thread[0].impact).toBe("Saves £30 a week: £90 by Thu 31 Dec");
+  });
+
+  it("takes a counteroffer through to a new price in the forecast", () => {
+    const id = "VFP-TOM-PRICE";
+    const events = [
+      ev(id, 0, "08:10", { kind: "approved", actor: "owner", text: "Approved." }),
+      ev(id, 1, "08:10", { kind: "sent", text: "Emailed.", terms: { pricePerKgPence: 135, effectiveDate: "2026-12-14" } }),
+      ev(id, 2, "08:30", { kind: "reply", actor: "counterparty", status: "Counteroffer", text: "We can do £1.45/kg.", terms: { pricePerKgPence: 145, effectiveDate: "2026-12-14" } }),
+    ];
+    const deciding = buildDesk(inputs({ now: at("08:31"), events })).items.find((i) => i.id === id)!;
+    expect(deciding.actions.map((a) => a.label)).toEqual(["Accept £1.45/kg", "Ask AI to revise"]);
+    const agreed = [...events, ev(id, 3, "08:32", { kind: "accepted", actor: "owner", text: "Accepted £1.45/kg." })];
+    expect(buildDesk(inputs({ now: at("08:33"), events: agreed })).items.find((i) => i.id === id)!.statusText).toBe("Agreed: £1.45/kg from Mon 14 Dec · saves £15 a week");
+    const days = longForecast(inputs().briefing, currentEffects(agreed)).days;
+    expect(days.find((d) => d.date === "2026-12-31")!.closingMinor).toBe(gbp(4_200) - gbp(1_500) + 3 * gbp(15));
+  });
+
+  it("moves the loan repayment to the first date that keeps the buffer", () => {
+    const item = buildDesk(inputs()).items.find((i) => i.id === "RBF-2207")!;
+    expect(item.proposal?.summary).toBe("Move the repayment to Wed 23 Dec (£25 fee)");
+    expect(item.thread[0].text).toContain("due Mon 21 Dec, when your balance would fall to £1,600, £400 below your buffer");
+    expect(item.thread[0].impact).toBe("Lowest balance £1,600 → £2,425 (Tue 29 Dec)");
+    const f = buildDesk(inputs()).finalized.find((x) => x.core.id === "RBF-2207")!;
+    expect(f.effects).toEqual({ current: { id: "RBF-2207", kind: "debt", date: "2026-12-21" }, plan: { id: "RBF-2207", kind: "debt", date: "2026-12-23" } });
+  });
+
+  it("checks a revised repayment date against the loan's terms", () => {
+    const input = inputs();
+    const f = buildDesk(input).finalized.find((x) => x.core.id === "RBF-2207")!;
+    const ctx = assistContext(input, f);
+    const late = buildRevision(input, f, parseInstruction(ctx, "Move it to 4 January"), "Move it to 4 January", 2);
+    expect(late.ok).toBe(false);
+    const rev = buildRevision(input, f, parseInstruction(ctx, "Move it to Tuesday 29th"), "Move it to Tuesday 29th", 2);
+    expect(rev.ok && [rev.proposal.summary, rev.proposal.explain]).toEqual(["Move the repayment to Tue 29 Dec (£25 fee)", "I've changed the request to Tuesday 29 Dec. Every day stays above your buffer."]);
+    const price = buildRevision(inputs(), buildDesk(inputs()).finalized.find((x) => x.core.id === "VFP-TOM-PRICE")!, parseInstruction(assistContext(input, buildDesk(input).finalized.find((x) => x.core.id === "VFP-TOM-PRICE")!), "Ask for £1.30 instead"), "Ask for £1.30 instead", 2);
+    expect(price.ok && price.proposal.summary).toBe("Ask for £1.30/kg from Mon 14 Dec, saving £37.50 a week");
   });
 });

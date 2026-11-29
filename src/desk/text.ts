@@ -79,3 +79,15 @@ export function adviceMessage(book: CashBook, d: Diagnosis): string {
   }
   return letter(book, d.buyerName, `${d.action?.detail ?? `Could you let us know when ${d.sourceId} will be paid?`}`);
 }
+
+export function repriceMessage(book: CashBook, to: string, i: { market: Pence; marketDate: ISODate; current: Pence; ask: Pence; weeklyKg: number; from: ISODate }): string {
+  return letter(
+    book,
+    to,
+    `We've been reviewing our produce prices. Vine tomatoes are trading at around ${formatPerKg(i.market)} wholesale (Defra, ${formatDay(i.marketDate)}), and our standing order of ${i.weeklyKg} kg a week is still at ${formatPerKg(i.current)}. Could you do ${formatPerKg(i.ask)} from our order for the week of ${formatDay(i.from)}?`,
+  );
+}
+
+export function debtMessage(book: CashBook, to: string, i: { id: string; description: string; amountMinor: Pence; from: ISODate; to: ISODate; feeMinor: Pence }): string {
+  return letter(book, to, `Could we use the repayment holiday on loan ${i.id} to move the ${money(i.amountMinor)} repayment due ${formatDay(i.from)} to ${formatDay(i.to)}? We're happy to pay the ${money(i.feeMinor)} change fee.`);
+}

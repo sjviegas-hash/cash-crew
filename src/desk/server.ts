@@ -1,7 +1,6 @@
 import { runCashflowAgent } from "@/cash/agents/cashflow";
 import { foldCases } from "@/cash/deals";
-import { DECEMBER_PROJECTIONS, FORECAST_THROUGH } from "@/cash/fixtures/projections";
-import { buildForecast, closeAt, type Forecast } from "@/cash/forecast";
+import { closeAt, type Forecast } from "@/cash/forecast";
 import { activeBook, dealEventStore, parseDemoClock, recordDealEvent, resetDemo } from "@/cash/server/service";
 import { eventStore, withLock } from "@/cash/server/store";
 import { dayName, formatDay, formatInstant, isBefore, londonInstant, type Instant } from "@/cash/time";
@@ -15,6 +14,8 @@ import { aiEngine, interpret } from "./assistant";
 import { buildDesk, type DeskInputs, type Finalized } from "./items";
 import { rankUrgent } from "./rank";
 import { assistContext, buildRevision } from "./revise";
+import { currentEffects, foldLocal, longForecast, replaceEffect, SHORT_TERM_DEBTS, TOMATO_SUPPLY } from "./local";
+import { formatPerKg } from "@/network/domain/money";
 import { money } from "./text";
 import type { DayPoint, DeskView, ItemEvent, Proposal } from "./types";
 
@@ -66,15 +67,21 @@ async function deskInputs(origin: string, at: Instant, demo: boolean): Promise<D
 
 function forecastDays(input: DeskInputs, finalized: Finalized[]): DayPoint[] {
   const { briefing } = input;
-  const book = briefing.book;
-  const long = (terms: Forecast["terms"]) => buildForecast(book, { view: "plan", terms, bankLines: briefing.bankLines, through: FORECAST_THROUGH, projections: DECEMBER_PROJECTIONS });
   const agreed = briefing.agreedTerms;
+  const effects = currentEffects(input.events);
+  const long = (terms: Forecast["terms"], eff = effects) => longForecast(briefing, eff, terms);
   const taken = new Set(agreed.map((t) => t.sourceId));
   const pending = finalized.filter((f) => f.planTerms && !taken.has(f.planTerms.sourceId));
+  const changed = finalized.filter((f) => f.effects && JSON.stringify(f.effects.plan) !== JSON.stringify(f.effects.current));
+  const planEffects = changed.reduce((eff, f) => replaceEffect(eff, f.effects!.plan), effects);
   const current = long(agreed);
-  const plan = long([...agreed, ...pending.map((f) => f.planTerms!)]);
-  const each = pending.map((f) => ({ label: `${f.core.name}: ${f.item.proposal?.summary ?? f.item.statusText}`, forecast: long([...agreed, f.planTerms!]) }));
-  const tag = { projected: "projected", moved: "moved", settled: "bank", fee: "fee" } as Record<string, string | undefined>;
+  const plan = long([...agreed, ...pending.map((f) => f.planTerms!)], planEffects);
+  const label = (f: Finalized) => `${f.core.name}: ${f.item.proposal?.summary ?? f.item.statusText}`;
+  const each = [
+    ...pending.map((f) => ({ label: label(f), forecast: long([...agreed, f.planTerms!]) })),
+    ...changed.map((f) => ({ label: label(f), forecast: long(agreed, replaceEffect(effects, f.effects!.plan)) })),
+  ];
+  const tag = { moved: "moved", settled: "bank", fee: "fee" } as Record<string, string | undefined>;
   return current.days.slice(0, 28).map((d) => ({
     date: d.date,
     currentMinor: d.closingMinor,
@@ -85,7 +92,7 @@ function forecastDays(input: DeskInputs, finalized: Finalized[]): DayPoint[] {
       label: l.counterpartyName,
       ref: l.basis === "projected" ? l.description : `${l.sourceId} · ${l.description}`,
       amountMinor: l.direction === "in" ? l.amountMinor : -l.amountMinor,
-      tag: tag[l.basis],
+      tag: l.basis === "projected" ? (l.note ?? "projected") : tag[l.basis],
     })),
     changes: each.map((x) => ({ label: x.label, amountMinor: closeAt(x.forecast, d.date) - d.closingMinor })).filter((c) => c.amountMinor !== 0),
   }));
@@ -130,6 +137,9 @@ const withIds = (events: Draft[]): Omit<ItemEvent, "seq">[] => events.map((e, i)
 const member = (f: Finalized) => !!f.core.caseId && isCaseId(f.core.caseId);
 const contactOf = (f: Finalized, input: DeskInputs) => {
   const book = input.briefing.book;
+  const debt = SHORT_TERM_DEBTS.find((d) => d.id === f.core.id);
+  if (debt) return debt.contact;
+  if (f.core.id === TOMATO_SUPPLY.id) return book.suppliers.find((x) => x.id === TOMATO_SUPPLY.supplierId)?.contact;
   const id = book.receivables.find((r) => r.id === f.core.id)?.counterpartyId ?? book.payables.find((p) => p.id === f.core.id)?.counterpartyId;
   return [...book.buyers, ...book.suppliers].find((p) => p.id === id)?.contact;
 };
@@ -180,6 +190,14 @@ async function execute(origin: string, input: DeskInputs, f: Finalized, p: Propo
     return { ok: true, events: [...delivered, ...agreed] };
   }
 
+  if (core.kind === "renegotiation" || core.kind === "debt_extension") {
+    if (p.action === "decline" && core.stage !== "decision") return { ok: true, events: [closed("Closed. Nothing was sent.")] };
+    const mail: Draft[] = p.message ? [draft(f, now, { kind: "sent", actor: "crew", text: `Emailed to ${contactOf(f, input) ?? core.counterparty}.`, message: p.message, version: p.version, terms: p.terms })] : [];
+    if (p.action === "decline") return { ok: true, events: [...mail, draft(f, now, { kind: "note", actor: "crew", status: "Declined", text: `Declined ${core.short}'s counteroffer. Nothing changes.` })] };
+    if (p.action === "accept") return { ok: true, events: [...mail, draft(f, now, { kind: "note", actor: "crew", status: "Agreed", text: agreedText(f, p.terms), terms: p.terms })] };
+    return { ok: true, events: mail };
+  }
+
   if (core.kind === "advice") return p.action === "decline" ? { ok: true, events: [closed("Closed. Nothing was sent.")] } : { ok: true, events: [sent(`Emailed to ${contactOf(f, input) ?? core.counterparty}.`)] };
 
   if (core.kind === "surplus") {
@@ -220,6 +238,12 @@ async function execute(origin: string, input: DeskInputs, f: Finalized, p: Propo
       ),
     ],
   };
+}
+
+function agreedText(f: Finalized, terms: Proposal["terms"]): string {
+  if (f.core.kind === "renegotiation") return `Agreed with ${f.core.counterparty}: ${formatPerKg(terms?.pricePerKgPence ?? TOMATO_SUPPLY.pricePerKgPence)} from the week of ${formatDay(TOMATO_SUPPLY.effectiveFrom)}. It's in your forecast now.`;
+  const d = SHORT_TERM_DEBTS.find((x) => x.id === f.core.id);
+  return `Agreed with ${f.core.counterparty}: the repayment moves to ${formatDay(terms?.effectiveDate ?? d?.dueDate ?? "")}${d ? ` (${money(d.extension.feeMinor)} fee)` : ""}. It's in your forecast now.`;
 }
 
 /** Riverside's reply lands at 09:05 and Cherwell's at 08:45 in the Friday story; other replies a few minutes on. */
@@ -268,6 +292,30 @@ async function simulate(origin: string, input: DeskInputs, f: Finalized, preset:
       ]),
     );
     return ok(preset === "collect" ? "Recorded the collection." : `${core.short} confirmed.`);
+  }
+  if (core.kind === "renegotiation" || core.kind === "debt_extension") {
+    const st = foldLocal(input.events.filter((e) => e.itemId === core.id));
+    if (st.status !== "sent") return fail(409, "Nothing is waiting for a reply.");
+    const sent = st.sent ?? {};
+    let reply: Draft;
+    if (core.kind === "renegotiation") {
+      const ask = sent.pricePerKgPence ?? TOMATO_SUPPLY.pricePerKgPence;
+      const counter = Math.min(ask + 10, TOMATO_SUPPLY.pricePerKgPence - 5);
+      reply =
+        preset === "agree"
+          ? draft(f, now, { kind: "reply", actor: "counterparty", status: "Agreed", text: `Yes, ${formatPerKg(ask)} from the week of ${formatDay(TOMATO_SUPPLY.effectiveFrom)} is fine.`, terms: sent })
+          : preset === "counter"
+            ? draft(f, now, { kind: "reply", actor: "counterparty", status: "Counteroffer", text: `We can do ${formatPerKg(counter)} from the 14th; our winter costs have gone up.`, terms: { ...sent, pricePerKgPence: counter } })
+            : draft(f, now, { kind: "reply", actor: "counterparty", status: "Declined", text: "Sorry, we can't change prices before the new year." });
+    } else {
+      reply =
+        preset === "agree"
+          ? draft(f, now, { kind: "reply", actor: "counterparty", status: "Agreed", text: `That's fine: the repayment moves to ${formatDay(sent.effectiveDate ?? "")}, with the change fee.`, terms: sent })
+          : draft(f, now, { kind: "reply", actor: "counterparty", status: "Declined", text: "Sorry, the repayment holiday can't be used on the first repayment." });
+    }
+    const after = reply.status === "Agreed" ? [draft(f, now, { kind: "note", actor: "crew", status: "Agreed", text: agreedText(f, reply.terms), terms: reply.terms })] : [];
+    await appendEvents(withIds([reply, ...after]));
+    return ok(`${core.short} replied.`);
   }
   if (core.kind !== "collection" && core.kind !== "extension") return fail(400, "No simulated replies for this item.");
   const text = replyText(f, preset, input);
@@ -362,10 +410,17 @@ export async function itemAction(input: { origin: string; at?: string | null; re
         const p: Proposal =
           f.core.kind === "surplus"
             ? { version: 0, action: "confirm", summary: "Confirm the sale", explain: "", approval: "Confirmed the sale." }
-            : { version: 0, action: "accept", summary: `Accept ${money(terms?.amountMinor ?? 0)}`, explain: "", approval: "", terms };
+            : { version: 0, action: "accept", summary: f.core.decision.acceptLabel, explain: "", approval: "", terms };
         const done = await execute(origin, desk, f, p);
         if (!done.ok) return fail(422, done.error);
-        const text = f.core.kind === "surplus" ? "Confirmed the sale." : `Accepted ${money(terms!.amountMinor!)} for ${dayName(terms!.effectiveDate!)}.`;
+        const text =
+          f.core.kind === "surplus"
+            ? "Confirmed the sale."
+            : f.core.kind === "renegotiation"
+              ? `Accepted ${formatPerKg(terms?.pricePerKgPence ?? 0)}.`
+              : f.core.kind === "debt_extension"
+                ? `Accepted ${formatDay(terms?.effectiveDate ?? "")}.`
+                : `Accepted ${money(terms!.amountMinor!)} for ${dayName(terms!.effectiveDate!)}.`;
         await appendEvents(withIds([...pre, draft(f, now, { kind: "accepted", actor: "owner", text }), ...done.events]));
         return ok(text);
       }

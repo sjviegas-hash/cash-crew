@@ -8,8 +8,9 @@ import { CREW } from "@/crew/registry";
 import { formatPerKg } from "@/network/domain/money";
 import { pickupWindow } from "@/network/domain/surplus";
 import type { NetworkSnapshot } from "@/network/server/service";
+import { currentEffects, FORECAST_THROUGH as FORECAST_END, foldLocal, longForecast, marketView, safestDebtDate, savingPerWeek, SHORT_TERM_DEBTS, TOMATO_SUPPLY, weeksInForecast, type Effect } from "./local";
 import { urgencyScore } from "./rank";
-import { adviceMessage, clockLabel, collectionMessage, extensionMessage, impactText, lowerFirst, money, offerMessage } from "./text";
+import { adviceMessage, clockLabel, collectionMessage, debtMessage, extensionMessage, impactText, lowerFirst, money, offerMessage, repriceMessage } from "./text";
 import type { Category, DeskItem, ItemAction, ItemEvent, ItemKind, ItemType, Proposal, Section, Stage, Terms, ThreadEntry } from "./types";
 
 export interface DeskInputs {
@@ -48,6 +49,9 @@ export interface Core {
   cashKind?: NegotiationKind;
   /** Terms already with the counterparty (a proposal or their counteroffer). */
   liveTerms?: Terms;
+  /** Renegotiations and debt extensions: how given terms change the 28-day forecast, and what it shows today. */
+  effectFor?: (t: Terms) => Effect;
+  currentEffect?: Effect;
 }
 
 const shortFor = (id: string, name: string) => CREW.find((p) => p.id === id)?.shortName ?? name;
@@ -423,6 +427,157 @@ function groupBuyCore(input: DeskInputs): Core | null {
   };
 }
 
+const LOCAL_STAGE = { draft: "proposal", sent: "waiting", countered: "decision", agreed: "in_progress", declined: "done", closed: "done" } as const;
+
+function renegotiationCore(input: DeskInputs): Core | null {
+  const { now, briefing } = input;
+  const sup = TOMATO_SUPPLY;
+  const events = input.events.filter((e) => e.itemId === sup.id);
+  const st = foldLocal(events);
+  const m = marketView();
+  if (sup.pricePerKgPence <= m.latest && !events.length) return null;
+  const supplier = briefing.book.suppliers.find((x) => x.id === sup.supplierId)!;
+  const name = supplier.name;
+  const short = supplier.shortName ?? name;
+  const target = m.latest + 5;
+  const weeks = weeksInForecast();
+  const until = formatDay(sup.effectiveFrom);
+  const stage: Stage = LOCAL_STAGE[st.status];
+  const price = st.agreed?.pricePerKgPence ?? sup.pricePerKgPence;
+  const overPct = Math.round(((sup.pricePerKgPence - m.latest) / m.latest) * 100);
+  const when = `Agree by ${formatDeadline(sup.orderCutoff, now)} for the week of ${until.split(" ").slice(1).join(" ")} order.`;
+  const effectFor = (t: Terms): Effect => ({ id: sup.id, kind: "price", pricePerKgPence: t.pricePerKgPence ?? sup.pricePerKgPence, from: sup.effectiveFrom });
+  const core: Core = {
+    id: sup.id,
+    kind: "renegotiation",
+    section: "assets",
+    category: "inventory",
+    type: "Renegotiation",
+    name: sup.product,
+    counterparty: name,
+    short,
+    ref: sup.id,
+    amount: { main: formatPerKg(price), sub: `${sup.weeklyKg} kg a week` },
+    description: `${name} standing order · market ${formatPerKg(m.latest)} (Defra, ${formatDay(m.date)})`,
+    stage,
+    statusText: "Proposal ready",
+    nextFrom: stage === "proposal" || stage === "decision" ? "You" : stage === "waiting" ? name : null,
+    deadline: { at: sup.orderCutoff, text: `Agree by ${formatDeadline(sup.orderCutoff, now)}` },
+    urgent: { action: "", when, amount: formatPerKg(sup.pricePerKgPence), bufferMinor: 0, ops: 0.1 },
+    details: [
+      { label: "Your price", value: `${formatPerKg(sup.pricePerKgPence)}, set ${formatDay(sup.priceSetOn)} when the market was ${formatPerKg(m.atSet)}` },
+      { label: "Market price", value: m.series.slice(0, 4).map((x) => `${formatPerKg(x.pencePerKg)} (${formatDay(x.date)})`).join(", ") },
+      { label: "Source", value: `${m.source}. Contains public sector information licensed under the Open Government Licence v3.0.` },
+    ],
+    demo: [],
+    effectFor,
+    currentEffect: effectFor({ pricePerKgPence: price }),
+  };
+  if (stage === "proposal") {
+    core.suggestion = {
+      action: "reprice",
+      summary: `Ask for ${formatPerKg(target)} from ${until}, saving ${money(savingPerWeek(target))} a week`,
+      explain: `You pay ${short} ${formatPerKg(sup.pricePerKgPence)} for vine tomatoes, set on ${formatDay(sup.priceSetOn)} when the market was ${formatPerKg(m.atSet)}. Defra's wholesale price has been ${formatPerKg(m.latest)} in the last ${m.sameSince.length} reports (${m.sameSince.map((d) => formatDay(d).split(" ").slice(1).join(" ")).join(", ")}), so you're paying ${overPct}% over market. I suggest asking for ${formatPerKg(target)} from the week of ${until.split(" ").slice(1).join(" ")} order: on ${sup.weeklyKg} kg a week that saves ${money(savingPerWeek(target))} a week, ${money(savingPerWeek(target) * weeks)} by ${formatDay(FORECAST_END)}. Their order cutoff is ${formatInstant(sup.orderCutoff)}.`,
+      approval: `Approved asking ${short} for ${formatPerKg(target)}.`,
+      terms: { pricePerKgPence: target, effectiveDate: sup.effectiveFrom },
+      message: { to: name, text: repriceMessage(briefing.book, name, { market: m.latest, marketDate: m.date, current: sup.pricePerKgPence, ask: target, weeklyKg: sup.weeklyKg, from: sup.effectiveFrom }) },
+      impactNote: `Saves ${money(savingPerWeek(target))} a week: ${money(savingPerWeek(target) * weeks)} by ${formatDay(FORECAST_END)}`,
+    };
+    core.urgent.action = `Ask for ${formatPerKg(target)} instead of ${formatPerKg(sup.pricePerKgPence)}: the market is ${formatPerKg(m.latest)}.`;
+  } else if (stage === "waiting") {
+    core.statusText = `Waiting on ${name}`;
+    core.liveTerms = st.sent;
+    core.urgent.action = `Asked ${short} for ${formatPerKg(st.sent?.pricePerKgPence ?? target)}.`;
+    core.urgent.when = `Waiting for ${short}'s reply. ${when}`;
+    core.demo = [
+      { id: "agree", label: `${short} agrees` },
+      { id: "counter", label: `${short} offers more` },
+      { id: "decline", label: `${short} declines` },
+    ];
+  } else if (stage === "decision") {
+    const c = st.counter?.pricePerKgPence ?? sup.pricePerKgPence;
+    core.liveTerms = st.counter;
+    core.statusText = `Counteroffer: ${formatPerKg(c)}`;
+    core.decision = { acceptLabel: `Accept ${formatPerKg(c)}`, reviseLabel: "Ask AI to revise", text: st.reply ?? "", terms: st.counter };
+    core.urgent.action = `Review ${short}'s ${formatPerKg(c)} offer.`;
+  } else {
+    core.statusText =
+      st.status === "agreed" ? `Agreed: ${formatPerKg(price)} from ${until} · saves ${money(savingPerWeek(price))} a week` : st.status === "declined" ? `Declined: stays at ${formatPerKg(sup.pricePerKgPence)}` : "Closed: nothing was sent";
+  }
+  return core;
+}
+
+function debtCores(input: DeskInputs, effects: readonly Effect[]): Core[] {
+  const { now, briefing } = input;
+  const minimum = briefing.book.minimumBalanceMinor;
+  return SHORT_TERM_DEBTS.flatMap((d): Core[] => {
+    const events = input.events.filter((e) => e.itemId === d.id);
+    const st = foldLocal(events);
+    const plan = safestDebtDate(briefing, effects, d);
+    if (!plan.needed && !events.length) return [];
+    const stage: Stage = LOCAL_STAGE[st.status];
+    const date = st.agreed?.effectiveDate ?? d.dueDate;
+    const fee = d.extension.feeMinor;
+    const effectFor = (t: Terms): Effect => ({ id: d.id, kind: "debt", date: t.effectiveDate ?? d.dueDate });
+    const core: Core = {
+      id: d.id,
+      kind: "debt_extension",
+      section: "liabilities",
+      category: "debt",
+      type: "Debt extension",
+      name: d.lender,
+      counterparty: d.lender,
+      short: d.lenderShort,
+      ref: d.id,
+      amount: { main: money(d.amountMinor), sub: `due ${formatDay(date)}` },
+      description: `${d.description} · due ${formatDay(d.dueDate)}`,
+      stage,
+      statusText: "Proposal ready",
+      nextFrom: stage === "proposal" || stage === "decision" ? "You" : stage === "waiting" ? d.lender : null,
+      deadline: { at: d.extension.requestBy, text: `Ask by ${formatDeadline(d.extension.requestBy, now)}` },
+      urgent: { action: "", when: `Ask by ${formatDeadline(d.extension.requestBy, now)}.`, amount: money(d.amountMinor), bufferMinor: Math.max(0, Math.min(plan.after.lowMinor, minimum) - plan.before.lowMinor), ops: 0.4 },
+      details: [...d.details, { label: "Contact", value: d.contact }],
+      demo: [],
+      effectFor,
+      currentEffect: effectFor({ effectiveDate: date }),
+    };
+    const to = plan.after.date;
+    if (stage === "proposal") {
+      core.suggestion = {
+        action: "extend",
+        summary: `Move the repayment to ${formatDay(to)} (${money(fee)} fee)`,
+        explain:
+          `The ${money(d.amountMinor)} repayment on ${d.id} is due ${formatDay(d.dueDate)}, when your balance would fall to ${money(plan.before.lowMinor)}, ${money(minimum - plan.before.lowMinor)} below your buffer. ` +
+          `${d.lenderShort} lets you move one repayment by up to ${d.extension.maxDays} days for ${money(fee)}. I suggest ${dayName(to)} ${formatDay(to).split(" ").slice(1).join(" ")}, the first date that keeps every day above your buffer` +
+          `${plan.after.inflow ? `, when ${money(plan.after.inflow.amountMinor)} from ${plan.after.inflow.counterpartyName.toLowerCase().startsWith("christmas") ? plan.after.inflow.counterpartyName : lowerFirst(plan.after.inflow.counterpartyName)} comes in` : ""}. Ask by ${formatDeadline(d.extension.requestBy, now)}.`,
+        approval: `Approved moving the repayment to ${formatDay(to)}.`,
+        terms: { effectiveDate: to, amountMinor: d.amountMinor },
+        message: { to: d.lender, text: debtMessage(briefing.book, d.lender, { id: d.id, description: d.description, amountMinor: d.amountMinor, from: d.dueDate, to, feeMinor: fee }) },
+        impact: { date: plan.after.lowDate, beforeMinor: plan.before.lowMinor, afterMinor: plan.after.lowMinor },
+      };
+      core.urgent.action = `Move the ${money(d.amountMinor)} loan repayment from ${formatDay(d.dueDate)} to ${formatDay(to)}.`;
+    } else if (stage === "waiting") {
+      core.statusText = `Waiting on ${d.lender}`;
+      core.liveTerms = st.sent;
+      core.urgent.action = `Asked ${d.lenderShort} to move the repayment to ${formatDay(st.sent?.effectiveDate ?? to)}.`;
+      core.urgent.when = `Waiting for ${d.lenderShort}'s reply.`;
+      core.demo = [
+        { id: "agree", label: `${d.lenderShort} agrees` },
+        { id: "decline", label: `${d.lenderShort} declines` },
+      ];
+    } else if (stage === "decision") {
+      const c = st.counter?.effectiveDate ?? d.dueDate;
+      core.liveTerms = st.counter;
+      core.statusText = `Counteroffer: ${formatDay(c)}`;
+      core.decision = { acceptLabel: `Accept ${formatDay(c)}`, reviseLabel: "Ask AI to revise", text: st.reply ?? "", terms: st.counter };
+      core.urgent.action = `Review ${d.lenderShort}'s offer of ${formatDay(c)}.`;
+    } else {
+      core.statusText = st.status === "agreed" ? `Agreed: repayment moves to ${formatDay(date)} (${money(fee)} fee)` : st.status === "declined" ? `Declined: repayment stays ${formatDay(d.dueDate)}` : "Closed: nothing was sent";
+    }
+    return [core];
+  });
+}
+
 export function sameProposal(a: Pick<Proposal, "action" | "terms" | "message"> | undefined, b: Pick<Proposal, "action" | "terms" | "message"> | undefined): boolean {
   if (!a || !b) return false;
   return a.action === b.action && JSON.stringify(a.terms ?? {}) === JSON.stringify(b.terms ?? {}) && a.message?.text === b.message?.text;
@@ -444,6 +599,8 @@ export interface Finalized {
   record?: Omit<ItemEvent, "seq">;
   /** Cash terms the "If you approve" line should include. */
   planTerms?: CashTerms;
+  /** Renegotiations and debt extensions: their effect on the 28-day forecast today, and if the pending terms go through. */
+  effects?: { current: Effect; plan: Effect };
   proposal?: Proposal;
   core: Core;
 }
@@ -484,6 +641,8 @@ export function finalize(core: Core, all: readonly ItemEvent[], ctx: { now: Inst
     core.caseId && core.cashKind && stage !== "done" && stage !== "in_progress" && planned?.amountMinor && planned.effectiveDate
       ? { caseId: core.caseId, sourceId: core.ref, kind: core.cashKind, amountMinor: planned.amountMinor, effectiveDate: planned.effectiveDate, basis: "preview", label: `${core.short}: pending` }
       : undefined;
+  const local = stage === "proposal" ? (proposal && proposal.action !== "decline" ? (proposal.action === "accept" ? core.liveTerms : proposal.terms) : undefined) : core.liveTerms;
+  const effects = core.effectFor && core.currentEffect ? { current: core.currentEffect, plan: stage !== "done" && stage !== "in_progress" && local ? core.effectFor(local) : core.currentEffect } : undefined;
   const item: DeskItem = {
     id: core.id,
     kind: core.kind,
@@ -518,7 +677,7 @@ export function finalize(core: Core, all: readonly ItemEvent[], ctx: { now: Inst
           }
         : undefined,
   };
-  return { item, record, planTerms, proposal, core };
+  return { item, record, planTerms, effects, proposal, core };
 }
 
 const STATUS: Record<ItemEvent["kind"], (e: ItemEvent, core: Core) => string> = {
@@ -562,12 +721,15 @@ export function toThread(events: readonly ItemEvent[], core: Core, now: Instant)
 /** Every item with a proposal or a live conversation, ready for the desk. */
 export function buildDesk(input: DeskInputs): { items: DeskItem[]; finalized: Finalized[]; record: Omit<ItemEvent, "seq">[] } {
   const negotiations = negotiationCores(input);
+  const effects = currentEffects(input.events);
   const cores = [
     ...negotiations,
     ...adviceCores(input, new Set(negotiations.map((c) => c.id))),
-    ...[surplusCore(input), groupBuyCore(input)].filter((c): c is Core => c !== null),
+    ...[surplusCore(input), renegotiationCore(input), groupBuyCore(input)].filter((c): c is Core => c !== null),
+    ...debtCores(input, effects),
   ];
-  const lowest = input.briefing.forecasts.agreed.lowest.closingMinor;
+  // The shortfall to rank against: the worst day in the 28-day forecast as things stand.
+  const lowest = longForecast(input.briefing, effects).lowest.closingMinor;
   const gapMinor = Math.max(0, input.briefing.book.minimumBalanceMinor - lowest);
   const finalized = cores.map((c) => finalize(c, input.events, { now: input.now, gapMinor, demo: input.demo }));
   // A stable order (first seen, then deadline), so rows don't jump around while the owner works through them.

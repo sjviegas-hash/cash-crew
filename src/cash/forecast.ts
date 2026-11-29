@@ -172,6 +172,7 @@ export function buildForecast(book: CashBook, input: ForecastInput): Forecast {
       amountMinor: p.amountMinor,
       date: p.date,
       basis: "projected",
+      note: p.note,
     });
   }
 

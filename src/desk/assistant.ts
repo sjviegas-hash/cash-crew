@@ -127,6 +127,17 @@ export function parseInstruction(ctx: AssistContext, instruction: string): Inter
     }
     return unclear(ctx, "Tell me a buyer, a quantity or a price, e.g. “Offer it to Magpie instead” or “Only sell 30 kg”.");
   }
+  if (ctx.kind === "renegotiation") {
+    const perKg = parsePricePerKg(text) ?? (/\b(\d{2,3})\s?p\b/i.exec(text) ? Number(/\b(\d{2,3})\s?p\b/i.exec(text)![1]) : undefined) ?? (amountMinor !== undefined && amountMinor < 1_000 ? amountMinor : undefined);
+    if (ctx.counteroffer && perKg === undefined && ACCEPT.test(text) && ctx.allowed.includes("accept")) return ok("accept", ctx.counteroffer.terms);
+    if (perKg !== undefined) return ok("reprice", { pricePerKgPence: perKg, effectiveDate: base.effectiveDate });
+    return unclear(ctx, "Tell me the price to ask for, e.g. “Ask for £1.30/kg”.");
+  }
+  if (ctx.kind === "debt_extension") {
+    if (ctx.counteroffer && !effectiveDate && ACCEPT.test(text) && ctx.allowed.includes("accept")) return ok("accept", ctx.counteroffer.terms);
+    if (effectiveDate) return ok("extend", { effectiveDate, amountMinor: base.amountMinor });
+    return unclear(ctx, "Tell me the new date, e.g. “Move it to Tuesday 29th”.");
+  }
   if (ctx.kind === "group_buy") {
     if (ACCEPT.test(text) || /\bjoin\b/i.test(text)) return ok("join");
     return unclear(ctx, "I can join this group buy as quoted or pass on it. Changing the quantity needs the supplier to requote.");

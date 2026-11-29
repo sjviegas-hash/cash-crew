@@ -4,14 +4,16 @@ import { findBuyer } from "@/cash/book";
 import { checkDealEvent, termsFromEvent } from "@/cash/deals";
 import { buildForecast } from "@/cash/forecast";
 import { applyBps, type Pence } from "@/cash/money";
-import { dayName, formatDay, isAfter, londonDate, type ISODate } from "@/cash/time";
+import { dayName, formatDay, isAfter, isWorkingDay, londonDate, type ISODate } from "@/cash/time";
+import { letter } from "@/cash/drafts";
 import type { Terms as CashTerms } from "@/cash/types";
 import { formatPerKg } from "@/network/domain/money";
 import { evaluate, pickupWindow, surplusKg } from "@/network/domain/surplus";
 import type { AssistContext, Interpretation } from "./assistant";
 import { privateLeak } from "./assistant";
 import type { DeskInputs, Finalized } from "./items";
-import { acceptMessage, collectionMessage, declineMessage, extensionMessage, money, offerMessage } from "./text";
+import { currentEffects, debtAt, FORECAST_THROUGH, marketView, savingPerWeek, SHORT_TERM_DEBTS, TOMATO_SUPPLY, weeksInForecast } from "./local";
+import { acceptMessage, collectionMessage, debtMessage, declineMessage, extensionMessage, money, offerMessage, repriceMessage } from "./text";
 import type { Impact, Proposal, ProposalAction } from "./types";
 
 type Result = { ok: true; proposal: Proposal; messageNote?: string } | { ok: false; reason: string };
@@ -82,6 +84,28 @@ export function assistContext(input: DeskInputs, f: Finalized): AssistContext {
   }
   if (core.kind === "group_buy") {
     return { ...base, facts: core.details.map((d) => `${d.label}: ${d.value}`), allowed: ["join", "decline"], constraints: ["The quote is fixed: join as quoted or pass."] };
+  }
+  if (core.kind === "renegotiation") {
+    const m = marketView();
+    return {
+      ...base,
+      facts: [
+        `${TOMATO_SUPPLY.product}: standing order of ${TOMATO_SUPPLY.weeklyKg} kg a week from ${core.counterparty} at ${formatPerKg(TOMATO_SUPPLY.pricePerKgPence)}, set ${formatDay(TOMATO_SUPPLY.priceSetOn)}`,
+        `Defra wholesale market price: ${m.series.slice(0, 4).map((x) => `${formatPerKg(x.pencePerKg)} on ${formatDay(x.date)}`).join(", ")}`,
+        `A new price would apply from the order for the week of ${formatDay(TOMATO_SUPPLY.effectiveFrom)}`,
+      ],
+      allowed: deciding ? ["reprice", "accept", "decline"] : ["reprice", "decline"],
+      constraints: [`price_per_kg_pence must be a whole number below ${TOMATO_SUPPLY.pricePerKgPence}.`, "Leave the start date unchanged."],
+    };
+  }
+  if (core.kind === "debt_extension") {
+    const d = SHORT_TERM_DEBTS.find((x) => x.id === core.id)!;
+    return {
+      ...base,
+      facts: [`${d.id}: ${d.description}, ${money(d.amountMinor)} due ${formatDay(d.dueDate)}`, ...d.details.map((x) => `${x.label}: ${x.value}`)],
+      allowed: deciding ? ["extend", "accept", "decline"] : ["extend", "decline"],
+      constraints: [`date must be a working day after ${formatDay(d.dueDate)} and no later than ${formatDay(d.extension.latestDate)}.`],
+    };
   }
   return {
     ...base,
@@ -237,6 +261,83 @@ export function buildRevision(input: DeskInputs, f: Finalized, interp: Interpret
         terms: { buyerId: buyer.id, quantityKg, pricePerKgPence },
         message: { to: buyer.name, text: message.text },
         impactNote: `+${money(proceeds)} ${buyer.payment.days ? `within ${buyer.payment.days} days` : "on collection"}`,
+      },
+    };
+  }
+
+  if (core.kind === "renegotiation") {
+    const sup = TOMATO_SUPPLY;
+    const counter = core.decision?.terms?.pricePerKgPence;
+    const to = core.counterparty;
+    const week = `the week of ${formatDay(sup.effectiveFrom)}`;
+    const saves = (price: Pence) => `Saves ${money(savingPerWeek(price))} a week: ${money(savingPerWeek(price) * weeksInForecast())} by ${formatDay(FORECAST_THROUGH)}`;
+    if (interp.action === "decline") {
+      if (!deciding) return { ok: true, proposal: closeProposal(version, `Understood: I won't ask ${core.short} for a new price.`, "Keep the current price") };
+      return {
+        ok: true,
+        proposal: { version, action: "decline", summary: "Decline the counteroffer", explain: `I'll decline ${core.short}'s ${formatPerKg(counter ?? sup.pricePerKgPence)} and keep ${formatPerKg(sup.pricePerKgPence)} for now.`, approval: "Approved declining the counteroffer.", message: { to, text: letter(book, to, "Thanks for coming back to us. We'll stay on our current price for now and look at it again in the new year.") } },
+      };
+    }
+    if (interp.action === "accept") {
+      if (!deciding || !counter) return { ok: false, reason: "There's no counteroffer to accept." };
+      return {
+        ok: true,
+        proposal: { version, action: "accept", summary: `Accept ${formatPerKg(counter)} from ${formatDay(sup.effectiveFrom)}`, explain: `I'll accept ${core.short}'s ${formatPerKg(counter)}.`, approval: `Approved accepting ${formatPerKg(counter)}.`, terms: core.decision!.terms, message: { to, text: letter(book, to, `Thanks, ${formatPerKg(counter)} from our order for ${week} works for us.`) }, impactNote: saves(counter) },
+      };
+    }
+    const price = interp.terms.pricePerKgPence;
+    if (!price || !Number.isSafeInteger(price) || price < 1) return { ok: false, reason: "Tell me the price per kg to ask for." };
+    if (price >= sup.pricePerKgPence) return { ok: false, reason: `That isn't lower than the ${formatPerKg(sup.pricePerKgPence)} you pay now.` };
+    const m = marketView();
+    const template = repriceMessage(book, to, { market: m.latest, marketDate: m.date, current: sup.pricePerKgPence, ask: price, weeklyKg: sup.weeklyKg, from: sup.effectiveFrom });
+    const message = pickMessage(interp.message, template, instruction, [price, m.latest, sup.pricePerKgPence]);
+    return {
+      ok: true,
+      messageNote: message.note,
+      proposal: {
+        version,
+        action: "reprice",
+        summary: `Ask for ${formatPerKg(price)} from ${formatDay(sup.effectiveFrom)}, saving ${money(savingPerWeek(price))} a week`,
+        explain: deciding && counter ? `I'll go back to ${core.short} asking for ${formatPerKg(price)} instead of their ${formatPerKg(counter)}.` : `I've changed the ask to ${formatPerKg(price)} from ${week}: that saves ${money(savingPerWeek(price))} a week.`,
+        approval: `Approved asking ${core.short} for ${formatPerKg(price)}.`,
+        terms: { pricePerKgPence: price, effectiveDate: sup.effectiveFrom },
+        message: { to, text: message.text },
+        impactNote: saves(price),
+      },
+    };
+  }
+
+  if (core.kind === "debt_extension") {
+    const d = SHORT_TERM_DEBTS.find((x) => x.id === core.id)!;
+    const counter = core.decision?.terms?.effectiveDate;
+    const minimum = book.minimumBalanceMinor;
+    const effects = currentEffects(input.events);
+    if (interp.action === "decline") {
+      if (!deciding) return { ok: true, proposal: closeProposal(version, `Understood: I won't ask ${d.lenderShort}. The repayment goes out on ${formatDay(d.dueDate)}.`, "Pay on the due date") };
+      return { ok: true, proposal: { version, action: "decline", summary: "Decline the counteroffer", explain: `I'll decline ${d.lenderShort}'s offer and pay on ${formatDay(d.dueDate)} as agreed.`, approval: "Approved declining the counteroffer.", message: { to: d.lender, text: letter(book, d.lender, `Thanks for coming back to us. We'll pay the repayment on ${formatDay(d.dueDate)} as agreed.`) } } };
+    }
+    const date = interp.action === "accept" ? counter : interp.terms.effectiveDate;
+    if (!date) return { ok: false, reason: interp.action === "accept" ? "There's no counteroffer to accept." : "Tell me the new date." };
+    if (!isWorkingDay(date)) return { ok: false, reason: "That date isn't a bank working day." };
+    if (date <= d.dueDate) return { ok: false, reason: `The new date has to be after ${formatDay(d.dueDate)}.` };
+    if (date > d.extension.latestDate) return { ok: false, reason: `${d.lenderShort} allows ${formatDay(d.extension.latestDate)} at the latest.` };
+    const before = debtAt(d, briefing, effects, d.dueDate);
+    const after = debtAt(d, briefing, effects, date);
+    const fee = d.extension.feeMinor;
+    const template = debtMessage(book, d.lender, { id: d.id, description: d.description, amountMinor: d.amountMinor, from: d.dueDate, to: date, feeMinor: fee });
+    const message = interp.action === "accept" ? { text: letter(book, d.lender, `Thanks, ${formatDay(date)} works for us, with the ${money(fee)} change fee.`) } : pickMessage(interp.message, template, instruction, [d.amountMinor, fee]);
+    return {
+      ok: true,
+      messageNote: "note" in message ? message.note : undefined,
+      proposal: {
+        version,
+        action: interp.action === "accept" ? "accept" : "extend",
+        summary: `Move the repayment to ${formatDay(date)} (${money(fee)} fee)`,
+        explain: `${interp.action === "accept" ? `I'll accept ${d.lenderShort}'s offer of ${formatDay(date)}.` : `I've changed the request to ${dayName(date)} ${formatDay(date).split(" ").slice(1).join(" ")}.`}${after.lowMinor < minimum ? ` That still leaves ${formatDay(after.lowDate)} ${money(minimum - after.lowMinor)} below your buffer.` : " Every day stays above your buffer."}`,
+        approval: `Approved moving the repayment to ${formatDay(date)}.`,
+        terms: { effectiveDate: date, amountMinor: d.amountMinor },
+        message: { to: d.lender, text: message.text },
+        impact: { date: after.lowDate, beforeMinor: before.lowMinor, afterMinor: after.lowMinor },
       },
     };
   }

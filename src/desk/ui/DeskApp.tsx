@@ -12,6 +12,31 @@ import { ItemsSection, type ItemHandlers } from "./items-section";
 import { UrgentList } from "./urgent-list";
 
 type Toast = { id: number; text: string; error?: boolean };
+type Queued = { itemId: string; name: string; instruction: string; sendAt: number };
+
+/** Execute skips review, so it waits this long with an Undo before anything is sent. */
+const UNDO_MS = 10_000;
+
+function UndoBar({ queued, onUndo, onSendNow }: { queued: Queued; onUndo: () => void; onSendNow: () => void }) {
+  const [left, setLeft] = useState(UNDO_MS);
+  useEffect(() => {
+    const id = window.setInterval(() => setLeft(Math.max(0, queued.sendAt - Date.now())), 250);
+    return () => window.clearInterval(id);
+  }, [queued]);
+  return (
+    <div role="status" className="fixed bottom-4 left-1/2 z-[70] flex w-[min(560px,calc(100vw-32px))] -translate-x-1/2 items-center gap-3 rounded-lg bg-foreground px-4 py-3 text-sm text-background shadow-lg">
+      <span className="min-w-0 flex-1">
+        Cash Crew will act on “{queued.instruction}” for {queued.name} in {Math.ceil(left / 1000)}s.
+      </span>
+      <button type="button" onClick={onUndo} className="rounded-md bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">
+        Undo
+      </button>
+      <button type="button" onClick={onSendNow} className="text-xs underline underline-offset-2 opacity-80 hover:opacity-100">
+        Send now
+      </button>
+    </div>
+  );
+}
 
 /** The live demo clock keeps running between server renders. */
 function useClock(view: DeskView) {
@@ -32,6 +57,8 @@ export default function DeskApp({ view, initialItem }: { view: DeskView; initial
   const [amending, setAmending] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [queued, setQueued] = useState<Queued | null>(null);
+  const queueTimer = useRef<number | null>(null);
   const toastId = useRef(0);
   const now = useClock(view);
 
@@ -74,8 +101,15 @@ export default function DeskApp({ view, initialItem }: { view: DeskView; initial
     return res;
   };
 
+  const sendQueued = (q: Queued) => {
+    if (queueTimer.current) window.clearTimeout(queueTimer.current);
+    queueTimer.current = null;
+    setQueued(null);
+    void run(q.itemId, { action: "amend", instruction: q.instruction, mode: "execute" });
+  };
+
   const handlers: ItemHandlers = {
-    busy,
+    busy: busy ?? (queued ? queued.itemId : null),
     expanded,
     amending,
     ai: view.ai,
@@ -95,6 +129,13 @@ export default function DeskApp({ view, initialItem }: { view: DeskView; initial
       void run(item.id, action.kind === "approve" ? { action: "approve", version: action.version } : { action: "accept" });
     },
     onAmend: async (item, instruction, mode) => {
+      if (mode === "execute") {
+        const q = { itemId: item.id, name: item.name, instruction, sendAt: Date.now() + UNDO_MS };
+        setAmending(null);
+        setQueued(q);
+        queueTimer.current = window.setTimeout(() => sendQueued(q), UNDO_MS);
+        return;
+      }
       const res = await run(item.id, { action: "amend", instruction, mode });
       if (res.ok) setAmending(null);
     },
@@ -132,6 +173,19 @@ export default function DeskApp({ view, initialItem }: { view: DeskView; initial
         <ItemsSection section="assets" items={view.items} h={handlers} />
         <ItemsSection section="liabilities" items={view.items} h={handlers} />
       </main>
+      {queued && (
+        <UndoBar
+          queued={queued}
+          onSendNow={() => sendQueued(queued)}
+          onUndo={() => {
+            if (queueTimer.current) window.clearTimeout(queueTimer.current);
+            queueTimer.current = null;
+            setQueued(null);
+            setAmending(queued.itemId);
+            toast("Cancelled. Nothing was sent.");
+          }}
+        />
+      )}
       {view.demo && <DemoBar busy={busy !== null} onReset={() => demo({ action: "reset" })} onClock={(at) => demo({ action: "clock", at })} />}
       <div className="fixed right-4 bottom-4 z-[60] grid max-w-[min(420px,calc(100vw-32px))] gap-2" aria-live="polite">
         {toasts.map((t) => (

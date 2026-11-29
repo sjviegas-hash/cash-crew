@@ -189,6 +189,8 @@ export interface Projection {
   counterparty: string;
   description: string;
   project: string;
+  /** Short tag shown beside the line, e.g. "loan". */
+  note?: string;
 }
 
 /** Terms applied to a forecast: move `amountMinor` of `sourceId` to `effectiveDate`. */

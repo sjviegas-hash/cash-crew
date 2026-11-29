@@ -7,8 +7,8 @@ import type { ISODate, Instant } from "@/cash/time";
  */
 export type Section = "assets" | "liabilities";
 export type Category = "receivables" | "inventory" | "prepaid" | "payables" | "debt";
-export type ItemType = "Invoice" | "Group buy" | "Inventory offload" | "Contract";
-export type ItemKind = "collection" | "extension" | "advice" | "surplus" | "group_buy";
+export type ItemType = "Invoice" | "Group buy" | "Inventory offload" | "Renegotiation" | "Contract" | "Debt extension";
+export type ItemKind = "collection" | "extension" | "advice" | "surplus" | "group_buy" | "renegotiation" | "debt_extension";
 /** proposal: waiting for the owner to approve or amend · waiting: someone else owes a reply · decision: they replied, owner decides */
 export type Stage = "proposal" | "waiting" | "decision" | "in_progress" | "done";
 export type Label = "New" | "Ongoing" | "Done";
@@ -41,8 +41,8 @@ export interface Terms {
   buyerId?: string;
 }
 
-/** ask/extend: negotiate terms · message: send a follow-up · offer: sell stock · join: group buy · accept/decline: a counteroffer · confirm: a sale */
-export type ProposalAction = "ask" | "extend" | "message" | "offer" | "join" | "accept" | "decline" | "confirm";
+/** ask/extend: negotiate terms (extend also moves a debt repayment) · reprice: ask a supplier for a lower price · message: send a follow-up · offer: sell stock · join: group buy · accept/decline: a counteroffer · confirm: a sale */
+export type ProposalAction = "ask" | "extend" | "reprice" | "message" | "offer" | "join" | "accept" | "decline" | "confirm";
 
 export interface Impact {
   date: ISODate;
