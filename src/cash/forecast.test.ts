@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FRIDAY_BOOK } from "./fixtures/friday-grocer";
+import { DECEMBER_PROJECTIONS, FORECAST_THROUGH } from "./fixtures/projections";
 import { buildForecast, closingOn, remainingOnOriginalDate } from "./forecast";
 import { gbp } from "./money";
 import type { Terms } from "./types";
@@ -70,5 +71,35 @@ describe("forecast edge cases", () => {
   it("leaves disputed and unexplained invoices out of the forecast", () => {
     const f = buildForecast(FRIDAY_BOOK, { view: "baseline" });
     expect(f.notForecast.map((n) => n.sourceId)).toEqual(["IFT-104", "SBS-061"]);
+  });
+});
+
+describe("28-day forecast with projected recurring flows", () => {
+  const long = (terms: Terms[] = []) =>
+    buildForecast(FRIDAY_BOOK, { view: "agreed", terms, through: FORECAST_THROUGH, projections: DECEMBER_PROJECTIONS });
+
+  it("runs from Fri 4 to Thu 31 Dec without changing the first week", () => {
+    const f = long();
+    expect(f.days).toHaveLength(28);
+    expect(f.endDate).toBe("2026-12-31");
+    expect(f.days.slice(0, 8).map((d) => d.closingMinor)).toEqual(buildForecast(FRIDAY_BOOK, { view: "agreed" }).days.map((d) => d.closingMinor));
+  });
+
+  it("keeps Tuesday 8 Dec as the only day below the buffer", () => {
+    const f = long();
+    expect(f.days.filter((d) => d.closingMinor < FRIDAY_BOOK.minimumBalanceMinor).map((d) => d.date)).toEqual(["2026-12-08"]);
+    expect(Math.min(...f.days.slice(8).map((d) => d.closingMinor))).toBe(gbp(3_100));
+    expect(f.finalClosingMinor).toBe(gbp(4_200));
+  });
+
+  it("labels projected lines and leaves bank holidays empty", () => {
+    const f = long();
+    expect(f.days.find((d) => d.date === "2026-12-14")!.lines.every((l) => l.basis === "projected")).toBe(true);
+    for (const holiday of ["2026-12-25", "2026-12-28"]) expect(f.days.find((d) => d.date === holiday)!.lines).toEqual([]);
+  });
+
+  it("moves agreed terms the same way over the long horizon", () => {
+    expect(closingOn(long([packaging, riverside(1_000)]), "2026-12-08")).toBe(gbp(1_500));
+    expect(long([packaging, riverside(1_000)]).finalClosingMinor).toBe(gbp(4_200));
   });
 });

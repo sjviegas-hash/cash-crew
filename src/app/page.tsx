@@ -1,22 +1,29 @@
+import { headers } from "next/headers";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { loadCrewHome } from "@/crew/home";
-import TodayApp from "@/cash/ui/TodayApp";
-import { toLocalClock } from "@/cash/ui/client";
+import { loadDesk } from "@/desk/server";
+import DeskApp from "@/desk/ui/DeskApp";
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
-export default function CrewHomePage({ searchParams }: PageProps<"/">) {
+async function originFromHeaders(): Promise<string> {
+  const h = await headers();
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
+  const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https");
+  return `${proto}://${host}`;
+}
+
+export default function HomePage({ searchParams }: PageProps<"/">) {
   return (
-    <Suspense fallback={<p style={{ padding: 24 }}>Preparing your crew briefing…</p>}>
-      <CrewHomeContent searchParams={searchParams} />
+    <Suspense fallback={<p className="p-6 text-sm text-muted-foreground">Preparing your desk…</p>}>
+      <Desk searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function CrewHomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
+async function Desk({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
   await connection();
   const sp = await searchParams;
-  const home = await loadCrewHome({ at: first(sp.at), mode: first(sp.mode) });
-  return <TodayApp home={home} clock={toLocalClock(home.briefing.now)} initialCase={first(sp.case) ?? null} showDemo={first(sp.demo) === "1"} initialView={first(sp.view) === "assets" || first(sp.view) === "liabilities" ? (first(sp.view) as "assets" | "liabilities") : "working-capital"} />;
+  const view = await loadDesk({ at: first(sp.at) ?? null, demo: first(sp.demo) === "1", origin: await originFromHeaders() });
+  return <DeskApp view={view} initialItem={first(sp.item) ?? null} />;
 }

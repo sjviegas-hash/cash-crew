@@ -1,7 +1,7 @@
 import { asOfDate, party } from "./book";
 import { applyBps, type Pence } from "./money";
 import { dateRange, formatDay, maxDate, type ISODate } from "./time";
-import type { BankLine, CashBook, Terms } from "./types";
+import type { BankLine, CashBook, Projection, Terms } from "./types";
 
 export type ForecastView = "baseline" | "preview" | "agreed" | "plan";
 
@@ -18,8 +18,8 @@ export interface ForecastLine {
   direction: "in" | "out";
   amountMinor: Pence;
   date: ISODate;
-  /** expected/scheduled = from the books; moved = by negotiated terms; settled = bank data; fee = cost of a move */
-  basis: "expected" | "scheduled" | "moved" | "settled" | "fee";
+  /** expected/scheduled = from the books; moved = by negotiated terms; settled = bank data; fee = cost of a move; projected = recurring flow past the books */
+  basis: "expected" | "scheduled" | "moved" | "settled" | "fee" | "projected";
   termsBasis?: Terms["basis"];
   caseId?: string;
   dueDate?: ISODate;
@@ -58,6 +58,10 @@ export interface ForecastInput {
   view: ForecastView;
   terms?: readonly Terms[];
   bankLines?: readonly BankLine[];
+  /** Run the forecast at least to this date (e.g. 28 days ahead), instead of stopping at the books' horizon. */
+  through?: ISODate;
+  /** Recurring flows past the books, added on their dates within the forecast window. */
+  projections?: readonly Projection[];
 }
 
 /**
@@ -146,12 +150,30 @@ export function buildForecast(book: CashBook, input: ForecastInput): Forecast {
 
   // Forecast through the last changed payment date so a moved bill can't drop out of view.
   const movedDates = lines.filter((l) => l.basis !== "expected" && l.basis !== "scheduled").map((l) => l.date);
-  const end = maxDate(book.horizonEnd, ...movedDates);
+  const end = maxDate(book.horizonEnd, ...movedDates, ...(input.through ? [input.through] : []));
   const latestMove = lines.filter((l) => l.date === end && l.basis === "moved")[0];
   const extended =
     end > book.horizonEnd
-      ? { to: end, reason: latestMove ? `${latestMove.sourceId} moved to ${formatDay(end)}` : `Bank data dated ${formatDay(end)}` }
+      ? { to: end, reason: latestMove ? `${latestMove.sourceId} moved to ${formatDay(end)}` : input.through === end ? `Projected to ${formatDay(end)}` : `Bank data dated ${formatDay(end)}` }
       : null;
+
+  for (const p of input.projections ?? []) {
+    if (p.date < start || p.date > end) continue;
+    add({
+      sourceId: p.id,
+      side: p.direction === "in" ? "receivable" : "payable",
+      itemKind: "projection",
+      counterpartyId: p.counterparty,
+      counterpartyName: p.counterparty,
+      industry: "Projected",
+      project: p.project,
+      description: p.description,
+      direction: p.direction,
+      amountMinor: p.amountMinor,
+      date: p.date,
+      basis: "projected",
+    });
+  }
 
   let balance = book.openingBalanceMinor;
   const days: ForecastDay[] = dateRange(start, end).map((date) => {

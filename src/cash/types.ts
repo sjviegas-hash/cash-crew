@@ -177,6 +177,20 @@ export interface DealEvent {
   evidence: string;
 }
 
+/**
+ * A recurring flow projected past the books (payroll, card takings, regular supplier runs), so the forecast
+ * can look 28 days ahead. Forecast only: it is never negotiated or settled, and the agents don't plan with it.
+ */
+export interface Projection {
+  id: string;
+  date: ISODate;
+  direction: "in" | "out";
+  amountMinor: Pence;
+  counterparty: string;
+  description: string;
+  project: string;
+}
+
 /** Terms applied to a forecast: move `amountMinor` of `sourceId` to `effectiveDate`. */
 export interface Terms {
   caseId: string;

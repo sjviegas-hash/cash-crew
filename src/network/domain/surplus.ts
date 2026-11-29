@@ -247,7 +247,7 @@ export function featured(state: SurplusState): Featured {
 }
 
 export type SurplusAction =
-  | { action: "offer"; candidateId: string; quantityKg?: number }
+  | { action: "offer"; candidateId: string; quantityKg?: number; pricePerKgPence?: Pence }
   | { action: "buyer-confirm"; slot?: string }
   | { action: "owner-confirm" }
   | { action: "collect" }
@@ -273,7 +273,9 @@ export function applySurplus(prev: SurplusState, input: SurplusAction, now: Inst
       const qty = input.quantityKg ?? ev.usableKg;
       if (!Number.isSafeInteger(qty) || qty <= 0 || qty > ev.usableKg) return { ok: false, error: `Offer between 1 and ${ev.usableKg} kg.` };
       if (isAfter(now, c.pickup.to)) return { ok: false, error: `${c.name}'s pickup window has closed.` };
-      state.match = { id: `MATCH-${state.lot.id}-${c.id}`, lotId: state.lot.id, candidateId: c.id, quantityKg: qty, pricePerKgPence: c.pricePerKgPence, pickup: c.pickup, status: "offered", offeredAt: now };
+      const price = input.pricePerKgPence ?? c.pricePerKgPence;
+      if (!Number.isSafeInteger(price) || price < 1) return { ok: false, error: "The price must be a whole number of pence per kg, at least 1p." };
+      state.match = { id: `MATCH-${state.lot.id}-${c.id}`, lotId: state.lot.id, candidateId: c.id, quantityKg: qty, pricePerKgPence: price, pickup: c.pickup, status: "offered", offeredAt: now };
       return { ok: true, state, message: `${qty} kg held for ${c.name} until ${formatInstant(c.pickup.to)}.` };
     }
     case "buyer-confirm":

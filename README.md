@@ -16,7 +16,17 @@ npm run build
 
 Built with Next.js (App Router, TypeScript, `src/` layout), Tailwind CSS v4, shadcn/ui (Sheet, Switch, Chart) and Recharts.
 
-## Today: the Friday briefing (`/`)
+## The desk (`/`)
+
+One page with three sections; the top bar jumps between them.
+
+- **Home**: the cash forecast for 7, 14 or 28 days, daily or weekly (weekly plots each week's lowest balance), with the money behind the selected day or week. Beside it, **Urgent**: up to five decisions ranked by the decision deadline, the effect on the cash buffer and what breaks if it slips. Click a row to jump to the item and open it.
+- **Assets** (Accounts receivable, Inventory, Prepaid expenses) and **Liabilities** (Accounts payable, Short-term debts): only items with an AI proposal. Columns: label (New / Ongoing / Done), type (Invoice, Group buy, Inventory offload, Contract), amount, description, AI proposal, Approve / Amend.
+- Click a row to open its **conversation**: Cash Crew, you and the counterparty, in order, built from recorded events. **Amend** opens a chatbox; your note stays internal, then choose **Revise** (review a new draft, then approve) or **Execute** (Cash Crew acts now). Approve and Amend lock once a decision is made and come back when there's a new one, e.g. a counteroffer.
+
+Demo (`/?demo=1`, then **Demo → Reset**): click Riverside in Urgent → Amend → "Ask for £1,500 instead. They helped us out last month." → Revise → Approve → in the conversation, *Riverside counters £1,000* (the clock jumps to 09:05) → the urgent row becomes "Review Riverside's £1,000 counteroffer" → Accept, or Ask AI to revise. Set `OPENAI_API_KEY` to have OpenAI interpret free-form instructions; without it a built-in parser handles amounts, dates, buyers and quantities.
+
+## Previous Today screen: the Friday briefing (`/`)
 
 Fictional demo: **Fennel & Fig Grocers**, an independent Oxford grocer that sells to local businesses. The demo clock starts at Friday 4 December 2026, 08:00 (Europe/London). The opening bank balance is £10,000 and the owner's minimum buffer is £2,000. All money is integer pence.
 
