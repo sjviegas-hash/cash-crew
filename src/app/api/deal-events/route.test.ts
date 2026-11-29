@@ -140,3 +140,12 @@ describe("POST/GET /api/deal-events", () => {
     expect(await events()).toEqual([]);
   });
 });
+
+describe("DELETE /api/deal-events also resets the Network screen", () => {
+  it("returns the Network threads to their starting state", async () => {
+    const { getStore } = await import("@/network/server/store");
+    getStore().cases["collect-riverside"].status = "agreed";
+    await DELETE(new Request("http://test/api/deal-events?confirm=reset-demo", { method: "DELETE" }));
+    expect(getStore().cases["collect-riverside"].status).toBe("draft");
+  });
+});

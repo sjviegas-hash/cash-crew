@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { listDealEvents, recordDealEvent, resetDemo } from "@/cash/server/service";
+import { resetStore } from "@/network/server/store";
 
 const MAX_BODY_BYTES = 16_384;
 
@@ -28,5 +29,8 @@ export async function DELETE(request: Request) {
   if (new URL(request.url).searchParams.get("confirm") !== "reset-demo") {
     return Response.json({ error: "Add ?confirm=reset-demo to clear the demo data." }, { status: 400 });
   }
-  return Response.json({ cleared: await resetDemo() });
+  const cleared = await resetDemo();
+  // The Network screen keeps its own in-memory threads; reset them too so both screens start from the same story.
+  resetStore();
+  return Response.json({ cleared });
 }
