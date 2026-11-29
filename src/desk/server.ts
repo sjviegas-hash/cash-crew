@@ -3,6 +3,7 @@ import { foldCases } from "@/cash/deals";
 import { closeAt, type Forecast } from "@/cash/forecast";
 import { activeBook, dealEventStore, parseDemoClock, recordDealEvent, resetDemo } from "@/cash/server/service";
 import { eventStore, withLock } from "@/cash/server/store";
+import { formatLimit, limitView } from "./limits";
 import { dayName, formatDay, formatInstant, isBefore, londonInstant, type Instant } from "@/cash/time";
 import { agentLog, networkState } from "@/crew/agent";
 import { withNetworkStore } from "@/crew/network-state";
@@ -17,7 +18,8 @@ import { assistContext, buildRevision } from "./revise";
 import { currentEffects, foldLocal, longForecast, replaceEffect, SHORT_TERM_DEBTS, TOMATO_SUPPLY } from "./local";
 import { formatPerKg } from "@/network/domain/money";
 import { money } from "./text";
-import type { DayPoint, DeskView, ItemEvent, Proposal } from "./types";
+import type { DayPoint, DeskItem, DeskView, ItemEvent, Proposal, Terms } from "./types";
+import type { Pence } from "@/cash/money";
 
 /** Demo clock: starts at Fri 08:00 on reset and runs in real time, so recorded steps carry real timestamps. */
 interface ClockAnchor {
@@ -26,6 +28,21 @@ interface ClockAnchor {
 }
 const clockStore = eventStore<ClockAnchor>("demo-clock");
 export const itemEvents = eventStore<ItemEvent>("item-events");
+/** The owner's own limits (latest value per item wins). The AI never writes here. */
+const limitStore = eventStore<{ at: Instant; itemId: string; valueMinor: Pence }>("owner-limits");
+
+async function limitOverrides(): Promise<Record<string, Pence>> {
+  const out: Record<string, Pence> = {};
+  for (const e of await limitStore.list()) out[e.itemId] = e.valueMinor;
+  return out;
+}
+
+/** The terms the owner is about to approve or accept on this item, if any. */
+function pendingTerms(f: Finalized): Terms | undefined {
+  if (f.item.stage === "proposal") return f.proposal && ["ask", "extend", "offer", "accept"].includes(f.proposal.action) ? f.proposal.terms : undefined;
+  if (f.item.stage === "decision") return f.core.decision?.terms;
+  return undefined;
+}
 
 const LOCK = "cash-crew-desk";
 const toSecond = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
@@ -98,6 +115,15 @@ function forecastDays(input: DeskInputs, finalized: Finalized[]): DayPoint[] {
   }));
 }
 
+async function withLimits(desk: ReturnType<typeof buildDesk>, input: DeskInputs): Promise<DeskItem[]> {
+  const overrides = await limitOverrides();
+  const views = new Map(desk.finalized.map((f) => [f.core.id, limitView(f.core, input.briefing.book, overrides, pendingTerms(f))]));
+  return desk.items.map((item) => {
+    const limit = views.get(item.id);
+    return limit ? { ...item, limit } : item;
+  });
+}
+
 export async function loadDesk(params: { at?: string | null; demo: boolean; origin: string }): Promise<DeskView> {
   return withNetworkStore(async () => {
     const clock = await readClock(params.at);
@@ -116,7 +142,7 @@ export async function loadDesk(params: { at?: string | null; demo: boolean; orig
       bankMinor: input.briefing.headline.bankMinor,
       minimumMinor: input.briefing.book.minimumBalanceMinor,
       days: forecastDays(input, desk.finalized),
-      items: desk.items,
+      items: await withLimits(desk, input),
       urgent: rankUrgent(desk.items),
       ai: aiEngine(),
       demo: params.demo,
@@ -343,10 +369,13 @@ async function simulate(origin: string, input: DeskInputs, f: Finalized, preset:
 }
 
 export type ItemRequest =
-  | { action: "approve"; itemId: string; version: number }
+  | { action: "approve"; itemId: string; version: number; reason?: string }
+  | { action: "limit"; itemId: string; valueMinor: Pence }
   | { action: "amend"; itemId: string; instruction: string; mode: "revise" | "execute" }
-  | { action: "accept"; itemId: string }
+  | { action: "accept"; itemId: string; reason?: string }
   | { action: "simulate"; itemId: string; preset: string };
+
+const reasonOf = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 500) : undefined);
 
 export function parseItemRequest(body: unknown): ItemRequest | string {
   if (typeof body !== "object" || body === null) return "Send one JSON object.";
@@ -354,7 +383,11 @@ export function parseItemRequest(body: unknown): ItemRequest | string {
   if (typeof b.itemId !== "string" || !b.itemId) return "itemId is required.";
   switch (b.action) {
     case "approve":
-      return typeof b.version === "number" ? { action: "approve", itemId: b.itemId, version: b.version } : "version is required.";
+      return typeof b.version === "number" ? { action: "approve", itemId: b.itemId, version: b.version, reason: reasonOf(b.reason) } : "version is required.";
+    case "limit":
+      return typeof b.valueMinor === "number" && Number.isSafeInteger(b.valueMinor) && b.valueMinor >= 0 && b.valueMinor <= 100_000_000
+        ? { action: "limit", itemId: b.itemId, valueMinor: b.valueMinor }
+        : "valueMinor must be a whole number of pence.";
     case "amend": {
       const instruction = typeof b.instruction === "string" ? b.instruction.trim() : "";
       if (!instruction) return "Tell Cash Crew what to do instead.";
@@ -362,11 +395,11 @@ export function parseItemRequest(body: unknown): ItemRequest | string {
       return b.mode === "revise" || b.mode === "execute" ? { action: "amend", itemId: b.itemId, instruction, mode: b.mode } : "mode must be revise or execute.";
     }
     case "accept":
-      return { action: "accept", itemId: b.itemId };
+      return { action: "accept", itemId: b.itemId, reason: reasonOf(b.reason) };
     case "simulate":
       return typeof b.preset === "string" ? { action: "simulate", itemId: b.itemId, preset: b.preset } : "preset is required.";
     default:
-      return "action must be approve, amend, accept or simulate.";
+      return "action must be approve, amend, accept, limit or simulate.";
   }
 }
 
@@ -393,14 +426,33 @@ export async function itemAction(input: { origin: string; at?: string | null; re
 
       const now = desk.now;
       const pre: Draft[] = f.record ? [{ ...f.record }] : [];
+      const overrides = await limitOverrides();
+      const book = desk.briefing.book;
+
+      if (request.action === "limit") {
+        const view = limitView(f.core, book, overrides, undefined);
+        if (!view) return fail(422, "This item has no limit to set.");
+        if (view.kind === "price" && request.valueMinor < 1) return fail(422, "The lowest price has to be at least 1p per kg.");
+        await limitStore.append({ at: now, itemId: f.core.id, valueMinor: request.valueMinor });
+        return ok(`${view.label}: ${formatLimit(view.kind, request.valueMinor)}.`);
+      }
+
+      // Outside the owner's limit: allowed only with the owner's reason, which is recorded (and never sent).
+      const outside = (terms: Terms | undefined) => {
+        const check = limitView(f!.core, book, overrides, terms)?.check;
+        return check && !check.within ? check : undefined;
+      };
+      const reasonNote = (text: string, reason: string): Draft => draft(f!, now, { kind: "note", actor: "owner", status: "Outside your limits", text: `${text}. Approved anyway: “${reason}”` });
 
       if (request.action === "approve") {
         const p = f.proposal;
         if (f.item.stage !== "proposal" || !p) return fail(409, "There's nothing waiting for approval on this item.");
         if (p.version !== request.version) return fail(409, "This proposal has changed. Review the latest version before approving.");
+        const breach = ["ask", "extend", "offer", "accept"].includes(p.action) ? outside(p.terms) : undefined;
+        if (breach && !request.reason) return fail(409, `Outside your limits: ${breach.text}. Add a reason to approve it anyway.`);
         const done = await execute(origin, desk, f, p);
         if (!done.ok) return fail(422, done.error);
-        await appendEvents(withIds([...pre, draft(f, now, { kind: "approved", actor: "owner", text: p.approval, version: p.version }), ...done.events]));
+        await appendEvents(withIds([...pre, ...(breach ? [reasonNote(breach.text, request.reason!)] : []), draft(f, now, { kind: "approved", actor: "owner", text: p.approval, version: p.version }), ...done.events]));
         return ok(p.action === "decline" ? "Closed." : `Done: ${p.summary}.`);
       }
 
@@ -411,6 +463,9 @@ export async function itemAction(input: { origin: string; at?: string | null; re
           f.core.kind === "surplus"
             ? { version: 0, action: "confirm", summary: "Confirm the sale", explain: "", approval: "Confirmed the sale." }
             : { version: 0, action: "accept", summary: f.core.decision.acceptLabel, explain: "", approval: "", terms };
+        const breach = outside(terms);
+        if (breach && !request.reason) return fail(409, `Outside your limits: ${breach.text}. Add a reason to accept it anyway.`);
+        if (breach) pre.push(reasonNote(breach.text, request.reason!));
         const done = await execute(origin, desk, f, p);
         if (!done.ok) return fail(422, done.error);
         const text =
@@ -438,6 +493,12 @@ export async function itemAction(input: { origin: string; at?: string | null; re
       }
       const p = revision.proposal;
       events.push(draft(f, now, { kind: "revised", actor: "crew", text: revision.messageNote ? `${p.explain} ${revision.messageNote}` : p.explain, version: p.version, proposal: p, mode: request.mode, engine: answer.engine }));
+      const breach = ["ask", "extend", "offer", "accept"].includes(p.action) ? outside(p.terms) : undefined;
+      if (request.mode === "execute" && breach) {
+        // "Do it now" never goes past a limit: keep the revised draft for the owner to approve with a reason.
+        await appendEvents(withIds(events));
+        return ok(`Outside your limits: ${breach.text}. I've kept it as a draft; approve it with a reason if you want to go ahead.`);
+      }
       if (request.mode === "execute") {
         const done = await execute(origin, desk, f, p);
         if (!done.ok) {
@@ -460,6 +521,7 @@ export async function resetDesk(origin: string): Promise<Reply> {
       await agentLog.clear();
       await itemEvents.clear();
       await clockStore.clear();
+      await limitStore.clear();
       await setClock(activeBook().asOf);
       return ok("Demo reset to Friday 4 December, 08:00.");
     }),

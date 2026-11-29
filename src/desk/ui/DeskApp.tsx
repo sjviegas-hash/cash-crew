@@ -108,6 +108,7 @@ export default function DeskApp({ view, initialItem }: { view: DeskView; initial
     void run(q.itemId, { action: "amend", instruction: q.instruction, mode: "execute" });
   };
 
+  const [reasoning, setReasoning] = useState<{ itemId: string; action: ItemAction } | null>(null);
   const handlers: ItemHandlers = {
     busy: busy ?? (queued ? queued.itemId : null),
     expanded,
@@ -120,14 +121,26 @@ export default function DeskApp({ view, initialItem }: { view: DeskView; initial
         else next.add(id);
         return next;
       }),
+    reasoning,
     onAction: (item: DeskItem, action: ItemAction) => {
       if (action.kind === "amend" || action.kind === "revise") {
         setAmending(item.id);
         reveal(item.id);
         return;
       }
+      if ((action.kind === "approve" || action.kind === "accept") && item.limit?.check?.within === false) {
+        setReasoning({ itemId: item.id, action });
+        reveal(item.id);
+        return;
+      }
       void run(item.id, action.kind === "approve" ? { action: "approve", version: action.version } : { action: "accept" });
     },
+    onApproveWithReason: async (item, action, reason) => {
+      const res = await run(item.id, action.kind === "approve" ? { action: "approve", version: action.version, reason } : { action: "accept", reason });
+      if (res.ok) setReasoning(null);
+    },
+    onCancelReason: () => setReasoning(null),
+    onSetLimit: (item, valueMinor) => void run(item.id, { action: "limit", valueMinor }),
     onAmend: async (item, instruction, mode) => {
       if (mode === "execute") {
         const q = { itemId: item.id, name: item.name, instruction, sendAt: Date.now() + UNDO_MS };

@@ -118,6 +118,22 @@ export interface UrgentInfo {
   amount: string;
 }
 
+/** Inside or outside the owner's limit for the terms awaiting a decision. */
+export interface LimitCheck {
+  within: boolean;
+  text: string;
+}
+
+/** The owner's limit for an item: a floor for money owed, a maximum fee to delay a bill, or a minimum price per kg. */
+export interface LimitView {
+  kind: "floor" | "fee" | "price";
+  valueMinor: Pence;
+  source: "default" | "you";
+  label: string;
+  hint: string;
+  check?: LimitCheck;
+}
+
 export interface DeskItem {
   id: string;
   kind: ItemKind;
@@ -150,6 +166,8 @@ export interface DeskItem {
   /** Demo-only simulated replies from the counterparty. */
   demo: { id: string; label: string }[];
   urgent?: UrgentInfo;
+  /** The owner's limit and how the current proposal or counteroffer compares. */
+  limit?: LimitView;
 }
 
 export interface UrgentRow extends UrgentInfo {

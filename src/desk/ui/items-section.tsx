@@ -16,6 +16,102 @@ export interface ItemHandlers {
   onAmend: (item: DeskItem, instruction: string, mode: "revise" | "execute") => void;
   onCancelAmend: () => void;
   onSimulate: (item: DeskItem, preset: string) => void;
+  /** Item whose approval is outside the owner's limits and needs a reason. */
+  reasoning: { itemId: string; action: ItemAction } | null;
+  onApproveWithReason: (item: DeskItem, action: ItemAction, reason: string) => void;
+  onCancelReason: () => void;
+  onSetLimit: (item: DeskItem, valueMinor: number) => void;
+}
+
+/** The owner's limit for this item, how the pending terms compare, and an inline editor. */
+function LimitBar({ item, h }: { item: DeskItem; h: ItemHandlers }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const l = item.limit;
+  if (!l) return null;
+  const price = l.kind === "price";
+  const shown = price ? (l.valueMinor >= 100 ? `£${(l.valueMinor / 100).toFixed(2)}/kg` : `${l.valueMinor}p/kg`) : `£${(l.valueMinor / 100).toLocaleString("en-GB")}`;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+      <span className="text-muted-foreground">{l.label}:</span>
+      {editing ? (
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const n = Number(value.replace(/[£,\s]/g, ""));
+            if (!Number.isFinite(n) || n < 0) return;
+            h.onSetLimit(item, Math.round(price ? n : n * 100));
+            setEditing(false);
+          }}
+        >
+          <input
+            autoFocus
+            aria-label={l.label}
+            inputMode="decimal"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder={price ? "pence per kg" : "£"}
+            className="w-28 rounded-md border border-input bg-background px-2 py-1 text-sm"
+          />
+          <Button type="submit" size="sm">
+            Save
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>
+            Cancel
+          </Button>
+        </form>
+      ) : (
+        <>
+          <span className="font-medium tabular-nums">{shown}</span>
+          <span className="text-xs text-muted-foreground">{l.source === "you" ? "set by you" : l.hint}</span>
+          <button
+            type="button"
+            className="text-xs underline underline-offset-4"
+            onClick={(e) => {
+              e.stopPropagation();
+              setValue(price ? String(l.valueMinor) : String(l.valueMinor / 100));
+              setEditing(true);
+            }}
+          >
+            Edit
+          </button>
+        </>
+      )}
+      {l.check && (
+        <span className={`ml-auto rounded-full px-2 py-0.5 text-xs font-medium ${l.check.within ? "bg-[#e6f3eb] text-[#1d7a4c]" : "bg-[#fbf1df] text-[#9a5b0a]"}`}>{l.check.text}</span>
+      )}
+    </div>
+  );
+}
+
+/** Approving outside the owner's limits needs a reason; it is recorded in the history and never sent. */
+function ReasonBox({ item, h }: { item: DeskItem; h: ItemHandlers }) {
+  const [text, setText] = useState("");
+  const action = h.reasoning!.action;
+  return (
+    <form
+      className="space-y-2 rounded-md border border-[#e9c98f] bg-[#fbf1df]/60 p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim()) h.onApproveWithReason(item, action, text.trim());
+      }}
+    >
+      <div className="text-sm font-medium">Outside your limits: {item.limit?.check?.text}.</div>
+      <label className="block text-xs text-muted-foreground" htmlFor={`reason-${item.id}`}>
+        Why go ahead anyway? Your reason is kept in the history and never sent.
+      </label>
+      <textarea id={`reason-${item.id}`} value={text} onChange={(e) => setText(e.target.value)} rows={2} className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm" />
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={!text.trim() || h.busy === item.id}>
+          <Check aria-hidden /> {action.kind === "accept" ? "Accept anyway" : "Approve anyway"}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={h.onCancelReason}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
 }
 
 const GRID = "lg:grid lg:grid-cols-[84px_118px_104px_minmax(0,1.2fr)_minmax(0,1.5fr)_208px] lg:items-start lg:gap-4";
@@ -194,7 +290,8 @@ function ItemDetail({ item, h }: { item: DeskItem; h: ItemHandlers }) {
       <Thread entries={item.thread} />
       {(item.actions.length > 0 || amending) && (
         <div className="mt-4 space-y-3 pl-0 sm:pl-24">
-          {!amending && <ActionButtons item={item} h={h} full />}
+          <LimitBar item={item} h={h} />
+          {h.reasoning?.itemId === item.id && !amending ? <ReasonBox item={item} h={h} /> : !amending && <ActionButtons item={item} h={h} full />}
           {amending && <AmendBox item={item} h={h} deciding={deciding} />}
         </div>
       )}
