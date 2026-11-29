@@ -22,6 +22,7 @@ import type { CrewHome } from "@/crew/home";
 import { postNegotiation, postWorkflow, resetNetwork } from "@/crew/ui/client";
 import { CrewList, NearbyLeads } from "@/crew/ui/crew-list";
 import { NetworkOpportunities } from "@/crew/ui/network-opportunities";
+import { SectorNav, SectorView, type View } from "@/crew/ui/sectors";
 import { CrewSheet } from "@/crew/ui/crew-sheet";
 
 type Toast = { id: number; text: string; error?: boolean };
@@ -33,7 +34,8 @@ function ownerEventId(d: EventDraft, now: string) {
 
 const panel = "rounded-lg border border-border bg-background p-5";
 
-export default function TodayApp({ home, clock, initialCase, showDemo }: { home: CrewHome; clock: string; initialCase: string | null; showDemo: boolean }) {
+export default function TodayApp({ home, clock, initialCase, showDemo, initialView }: { home: CrewHome; clock: string; initialCase: string | null; showDemo: boolean; initialView: View }) {
+  const [view, setView] = useState<View>(initialView);
   const briefing: Briefing = home.briefing;
   const router = useRouter();
   const caseParty = (caseId: string | null) =>
@@ -127,6 +129,22 @@ export default function TodayApp({ home, clock, initialCase, showDemo }: { home:
     else refresh();
   };
 
+  /** The owner denied a result with a note; the agent acts on it. */
+  const deny = async (target: string, comment: string) => {
+    setBusy(true);
+    const res = (await fetch("/api/crew/approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deny: { target, comment }, at: clock, mode: home.standalone ? "standalone" : undefined }),
+    })
+      .then((r) => r.json())
+      .catch(() => ({ ok: false, message: "Network error: nothing was sent. Try again." }))) as { ok?: boolean; message?: string; error?: string; clock?: string };
+    setBusy(false);
+    toast(res.error ?? res.message ?? "Sent to your agent", !res.ok);
+    if (res.clock && Date.parse(res.clock) > Date.parse(briefing.now)) go({ at: res.clock });
+    else refresh();
+  };
+
   const workflow = async (body: Record<string, unknown>) => {
     setBusy(true);
     const res = await postWorkflow(body);
@@ -206,6 +224,10 @@ export default function TodayApp({ home, clock, initialCase, showDemo }: { home:
   const planLabel = selectedItems.length === 1 ? `if ${short(selectedItems[0].counterparty)} agrees` : selectedItems.length === 2 ? "if both agree" : "if all agree";
   const matches = (row: { industry: string; project: string }) => (industry === "All" || row.industry === industry) && (project === "All" || row.project === project);
 
+  const counts = {
+    assets: home.strategy.items.filter((x) => x.sector === "assets").length + home.strategy.results.filter((x) => x.sector === "assets" && (x.approveId || x.denyTarget)).length,
+    liabilities: home.strategy.items.filter((x) => x.sector === "liabilities").length + home.strategy.results.filter((x) => x.sector === "liabilities" && (x.approveId || x.denyTarget)).length,
+  };
   const openParty = (name: string) => setCrewSheet(home.crew.find((c) => c.name === name)?.id ?? null);
   const approvable = home.proposals.filter((p) => p.kind !== "escalate");
   const low = forecasts.agreed.lowest;
@@ -240,6 +262,11 @@ export default function TodayApp({ home, clock, initialCase, showDemo }: { home:
           onReset={reset}
         />
         <HiddenEventsNote count={briefing.hiddenEvents.count} earliest={briefing.hiddenEvents.earliest} onShow={setClock} />
+        <SectorNav view={view} counts={counts} onChange={setView} />
+        {view !== "working-capital" ? (
+          <SectorView sector={view} items={home.strategy.items} results={home.strategy.results} now={briefing.now} busy={busy} onApprove={approve} onDeny={deny} />
+        ) : (
+          <>
         <section className="mt-6 border-b border-border pb-8">
           <AgentProposals show="hero" proposals={home.proposals} now={briefing.now} busy={busy} title={heroTitle} summary={heroSummary} onApprove={approve} onOpenParty={openParty} />
         </section>
@@ -287,7 +314,19 @@ export default function TodayApp({ home, clock, initialCase, showDemo }: { home:
 
           <div className="flex flex-col gap-6 max-lg:contents">
             <section className={cn(panel, "space-y-6 max-lg:order-1")}>
-              <AgentProposals show="list" proposals={home.proposals} now={briefing.now} busy={busy} title={heroTitle} summary={heroSummary} onApprove={approve} onOpenParty={openParty} />
+              <div>
+                <h2 className="text-base font-medium">Waiting for you</h2>
+                <ul className="mt-2 divide-y divide-border border-y border-border text-sm">
+                  {(["assets", "liabilities"] as const).map((sec) => (
+                    <li key={sec}>
+                      <button type="button" onClick={() => setView(sec)} className="flex w-full items-center justify-between py-2.5 text-left hover:bg-accent">
+                        <span>{sec === "assets" ? "Current assets" : "Current liabilities"}</span>
+                        <span className="text-muted-foreground tabular-nums">{counts[sec]} to review →</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
               <AgentLog log={home.log} />
             </section>
           </div>
@@ -363,6 +402,8 @@ export default function TodayApp({ home, clock, initialCase, showDemo }: { home:
             </div>
           </div>
         </details>
+          </>
+        )}
 
       </div>
 

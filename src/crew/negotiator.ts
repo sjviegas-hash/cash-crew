@@ -30,6 +30,8 @@ export type AgentDecision =
 
 export interface AgentLogEntry {
   at: Instant;
+  /** The proposal or result this entry carried out. */
+  ref?: string;
   kind: AgentDecision["kind"];
   counterparty?: string;
   text: string;

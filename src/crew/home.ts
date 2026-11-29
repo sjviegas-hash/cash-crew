@@ -12,6 +12,7 @@ import { getStore } from "@/network/server/store";
 import { CREW, membershipOf, type CrewRole, type Membership } from "./registry";
 import { agentLog } from "./agent";
 import { withNetworkStore } from "./network-state";
+import { buildStrategy, type ResultItem, type StrategyItem } from "./strategy";
 import { negotiationResults, planNegotiations, type AgentDecision, type AgentLogEntry, type NegotiationResult } from "./negotiator";
 
 export type Tone = "neutral" | "good" | "warn" | "bad";
@@ -55,6 +56,8 @@ export interface CrewHome {
   proposals: AgentDecision[];
   results: NegotiationResult[];
   log: AgentLogEntry[];
+  /** Current assets and current liabilities: proposed strategies and results, by category. */
+  strategy: { items: StrategyItem[]; results: ResultItem[] };
   /** Shared work across the network, straight from the network engine. */
   workflows: {
     surplus: NetworkSnapshot["surplus"];
@@ -192,9 +195,13 @@ async function buildCrewHome(params: { at?: string; mode?: string }): Promise<Cr
       : []),
   ];
 
+  const decisions = planNegotiations({ briefing, cases: snapshot.cases, standalone });
+  const results = negotiationResults({ briefing, cases: snapshot.cases });
+  const fullLog = (await agentLog.list()).filter((e) => !isAfter(e.at, briefing.now));
   return {
-    proposals: planNegotiations({ briefing, cases: snapshot.cases, standalone }).filter((d) => d.kind === "send" || d.kind === "draft"),
-    results: negotiationResults({ briefing, cases: snapshot.cases }),
+    strategy: buildStrategy({ briefing, decisions, results, workflows: snapshot, log: fullLog }),
+    proposals: decisions.filter((d) => d.kind === "send" || d.kind === "draft"),
+    results,
     workflows: { surplus: snapshot.surplus, groupBuy: snapshot.groupBuy, iou: snapshot.iou },
     log: (await agentLog.list()).filter((e) => !isAfter(e.at, briefing.now)).reverse(),
     briefing,

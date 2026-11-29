@@ -18,5 +18,5 @@ async function CrewHomeContent({ searchParams }: Pick<PageProps<"/">, "searchPar
   await connection();
   const sp = await searchParams;
   const home = await loadCrewHome({ at: first(sp.at), mode: first(sp.mode) });
-  return <TodayApp home={home} clock={toLocalClock(home.briefing.now)} initialCase={first(sp.case) ?? null} showDemo={first(sp.demo) === "1"} />;
+  return <TodayApp home={home} clock={toLocalClock(home.briefing.now)} initialCase={first(sp.case) ?? null} showDemo={first(sp.demo) === "1"} initialView={first(sp.view) === "assets" || first(sp.view) === "liabilities" ? (first(sp.view) as "assets" | "liabilities") : "working-capital"} />;
 }

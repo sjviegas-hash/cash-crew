@@ -166,7 +166,8 @@ export function nextAgentStep(ctx: StepContext): AgentStep | null {
     const d = counterpartyDecision(other, me, e, ctx.cases);
     return {
       message: { caseId: e.caseId, sourceId: e.sourceId, from: other.id, to: me.id, intent: d.status === "agreed" ? "accept" : d.status === "countered" ? "counter" : "decline", terms: { amountMinor: d.amountMinor, effectiveDate: e.effectiveDate }, text: d.text, privateNote: d.privateNote, inReplyTo: e.eventId },
-      event: { eventId: agentEventId(e.caseId, d.status, d.amountMinor, e.effectiveDate), caseId: e.caseId, sourceId: e.sourceId, kind: e.kind, status: d.status, amountMinor: d.amountMinor, effectiveDate: e.effectiveDate, evidence: `${agentName(other)}: ${d.text}` },
+      // One reply per ask: a repeated answer to a new ask (e.g. the same counteroffer) gets its own eventId.
+      event: { eventId: `${agentEventId(e.caseId, d.status, d.amountMinor, e.effectiveDate)}-re-${e.eventId.replace(/[^A-Za-z0-9]/g, "").slice(-8)}`, caseId: e.caseId, sourceId: e.sourceId, kind: e.kind, status: d.status, amountMinor: d.amountMinor, effectiveDate: e.effectiveDate, evidence: `${agentName(other)}: ${d.text}` },
     };
   }
 
