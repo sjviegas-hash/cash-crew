@@ -19,8 +19,9 @@ import { DayPicker, ForecastChart, forecastDates } from "./today/forecast-chart"
 import { InvoiceSheet } from "./today/invoice-sheet";
 import { FollowUps, HiddenEventsNote, TopBar } from "./today/top";
 import type { CrewHome } from "@/crew/home";
-import { postNegotiation, resetNetwork } from "@/crew/ui/client";
-import { CrewList, NearbyLeads, NetworkActivity } from "@/crew/ui/crew-list";
+import { postNegotiation, postWorkflow, resetNetwork } from "@/crew/ui/client";
+import { CrewList, NearbyLeads } from "@/crew/ui/crew-list";
+import { NetworkOpportunities } from "@/crew/ui/network-opportunities";
 import { CrewSheet } from "@/crew/ui/crew-sheet";
 
 type Toast = { id: number; text: string; error?: boolean };
@@ -124,6 +125,14 @@ export default function TodayApp({ home, clock, initialCase, showDemo }: { home:
     // Replies from the crew's agents arrive just after the approval: show the page as of then.
     if (res.clock && Date.parse(res.clock) > Date.parse(briefing.now)) go({ at: res.clock });
     else refresh();
+  };
+
+  const workflow = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    const res = await postWorkflow(body);
+    setBusy(false);
+    toast(res.ok ? (res.message ?? "Done") : `${res.error ?? `HTTP ${res.status}`}`, !res.ok);
+    if (res.ok) refresh();
   };
 
   const playStep = async (step: DemoStep) => {
@@ -304,13 +313,15 @@ export default function TodayApp({ home, clock, initialCase, showDemo }: { home:
           </div>
         </section>
 
+        <section className="mt-12" aria-labelledby="network-title">
+          <h2 id="network-title" className="mb-1 text-base font-medium">
+            Across the network
+          </h2>
+          <p className="mb-3 text-sm text-muted-foreground">Your agents found these with businesses on Cash Crew. Approve to move each one forward.</p>
+          <NetworkOpportunities home={home} busy={busy} showDemo={showDemo} onWorkflow={workflow} onOpenParty={setCrewSheet} />
+        </section>
+
         <section className="mt-12 grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          <div>
-            <h2 className="mb-3 text-base font-medium">Across the network</h2>
-            <div className={panel}>
-              <NetworkActivity home={home} onOpen={setCrewSheet} />
-            </div>
-          </div>
           <div>
             <h2 className="mb-3 text-base font-medium">Nearby businesses</h2>
             <div className={panel}>

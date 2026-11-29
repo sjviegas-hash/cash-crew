@@ -11,6 +11,7 @@ import { buildSnapshot, type NetworkSnapshot } from "@/network/server/service";
 import { getStore } from "@/network/server/store";
 import { CREW, membershipOf, type CrewRole, type Membership } from "./registry";
 import { agentLog } from "./agent";
+import { withNetworkStore } from "./network-state";
 import { negotiationResults, planNegotiations, type AgentDecision, type AgentLogEntry, type NegotiationResult } from "./negotiator";
 
 export type Tone = "neutral" | "good" | "warn" | "bad";
@@ -54,6 +55,12 @@ export interface CrewHome {
   proposals: AgentDecision[];
   results: NegotiationResult[];
   log: AgentLogEntry[];
+  /** Shared work across the network, straight from the network engine. */
+  workflows: {
+    surplus: NetworkSnapshot["surplus"];
+    groupBuy: NetworkSnapshot["groupBuy"];
+    iou: NetworkSnapshot["iou"];
+  };
 }
 
 const CASE_STATUS: Record<string, [string, Tone]> = {
@@ -78,6 +85,10 @@ async function originFromHeaders(): Promise<string> {
  * The cash engine owns every amount; the network engine owns conversations and shared workflows.
  */
 export async function loadCrewHome(params: { at?: string; mode?: string }): Promise<CrewHome> {
+  return withNetworkStore(() => buildCrewHome(params));
+}
+
+async function buildCrewHome(params: { at?: string; mode?: string }): Promise<CrewHome> {
   const briefing = await loadBriefing(params.at);
   const standalone = params.mode === "standalone";
 
@@ -184,6 +195,7 @@ export async function loadCrewHome(params: { at?: string; mode?: string }): Prom
   return {
     proposals: planNegotiations({ briefing, cases: snapshot.cases, standalone }).filter((d) => d.kind === "send" || d.kind === "draft"),
     results: negotiationResults({ briefing, cases: snapshot.cases }),
+    workflows: { surplus: snapshot.surplus, groupBuy: snapshot.groupBuy, iou: snapshot.iou },
     log: (await agentLog.list()).filter((e) => !isAfter(e.at, briefing.now)).reverse(),
     briefing,
     standalone,

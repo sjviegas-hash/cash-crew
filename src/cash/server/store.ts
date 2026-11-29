@@ -129,3 +129,16 @@ export function withLock<R>(key: string, task: () => Promise<R>): Promise<R> {
   locks.set(key, run.catch(() => undefined));
   return run;
 }
+
+/** JSON blob helpers for shared state on Vercel; no-ops without Redis (one local process holds the state). */
+export async function kvGet<T>(key: string): Promise<T | null> {
+  const cfg = redisConfig();
+  if (!cfg) return null;
+  const raw = await redis<string | null>(cfg, ["GET", key]);
+  return raw ? (JSON.parse(raw) as T) : null;
+}
+
+export async function kvSet(key: string, value: unknown): Promise<void> {
+  const cfg = redisConfig();
+  if (cfg) await redis(cfg, ["SET", key, JSON.stringify(value)]);
+}

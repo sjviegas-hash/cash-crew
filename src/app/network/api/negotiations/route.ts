@@ -1,3 +1,4 @@
+import { withNetworkStore } from "@/crew/network-state";
 import { originOf, readJson, respond } from "@/network/server/http";
 import { negotiationAction } from "@/network/server/service";
 
@@ -5,5 +6,5 @@ import { negotiationAction } from "@/network/server/service";
 export async function POST(request: Request) {
   const parsed = await readJson(request);
   if (!parsed.ok) return respond({ status: parsed.status, body: { error: parsed.error } });
-  return respond(await negotiationAction({ origin: originOf(request) }, parsed.body));
+  return respond(await withNetworkStore(() => negotiationAction({ origin: originOf(request) }, parsed.body)));
 }

@@ -7,6 +7,7 @@ import { buildSnapshot, negotiationAction } from "@/network/server/service";
 import { getStore } from "@/network/server/store";
 import { planNegotiations, type AgentLogEntry } from "./negotiator";
 import { runAgentNegotiation } from "@/cash/server/agents";
+import { withNetworkStore } from "./network-state";
 
 export const agentLog = eventStore<AgentLogEntry>("agent-log");
 /** Load both engines on one clock and one history, as the crew home does. */
@@ -22,6 +23,10 @@ export async function networkState(origin: string, at?: string, mode?: string) {
 
 /** The owner approved these proposals: carry them out and log what was done. Re-approving is a no-op. */
 export async function approveProposals(input: { origin: string; ids: string[]; at?: string; mode?: string }) {
+  return withNetworkStore(() => approve(input));
+}
+
+async function approve(input: { origin: string; ids: string[]; at?: string; mode?: string }) {
   const done: { id: string; ok: boolean; message: string }[] = [];
   for (const id of input.ids) {
     const { briefing, snapshot, standalone } = await networkState(input.origin, input.at, input.mode);
