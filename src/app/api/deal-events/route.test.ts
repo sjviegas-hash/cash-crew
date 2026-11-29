@@ -136,7 +136,7 @@ describe("POST/GET /api/deal-events", () => {
     await post(counter);
     expect((await DELETE(new Request("http://test/api/deal-events", { method: "DELETE" }))).status).toBe(400);
     const res = await DELETE(new Request("http://test/api/deal-events?confirm=reset-demo", { method: "DELETE" }));
-    expect(await res.json()).toEqual({ cleared: { dealEvents: 1, demoBankLines: 0 } });
+    expect(await res.json()).toEqual({ cleared: { dealEvents: 1, demoBankLines: 0, agentMessages: 0 } });
     expect(await events()).toEqual([]);
   });
 });
