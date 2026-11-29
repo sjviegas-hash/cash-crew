@@ -11,6 +11,10 @@ import { membershipOf } from "./registry";
 interface ProposalBase {
   /** Stable id: approving twice is harmless. */
   id: string;
+  /** Money in = a customer pays us; money out = we pay a supplier. */
+  direction?: "in" | "out";
+  /** One line of context: who owes whom, which document, when it is due. */
+  context?: string;
   title: string;
   counterparty: string;
   reason: string;
@@ -32,6 +36,16 @@ export interface AgentLogEntry {
 }
 
 type Cases = NetworkSnapshot["cases"];
+
+/** Direction and a who-owes-whom line, straight from the books. */
+function money(briefing: Briefing, r: Recommendation): { direction: "in" | "out"; context: string } {
+  const inv = briefing.receivables.find((x) => x.id === r.sourceId);
+  if (inv) {
+    return { direction: "in", context: `${r.counterparty} owes you ${formatGBP(inv.outstandingMinor)} on ${inv.id}${inv.expectedDate ? `, expected ${formatDay(inv.expectedDate)}` : ""}` };
+  }
+  const bill = briefing.payables.find((x) => x.id === r.sourceId);
+  return { direction: "out", context: bill ? `You owe ${r.counterparty} ${formatGBP(bill.outstandingMinor)} on ${bill.id}, due ${formatDay(bill.dueDate)}` : r.counterparty };
+}
 
 /** Only the deal-event fields: the ledger rejects anything else. */
 function eventFields(r: Recommendation): Record<string, unknown> {
@@ -56,6 +70,7 @@ export function planNegotiations(input: { briefing: Briefing; cases: Cases; stan
     if (conv && member(r) && conv.state.status === "draft") {
       decisions.push({
         kind: "send",
+        ...money(briefing, r),
         id: `send:${conv.caseId}:${r.amountMinor}`,
         title: r.shortTitle,
         deadline: r.actBy,
@@ -69,6 +84,7 @@ export function planNegotiations(input: { briefing: Briefing; cases: Cases; stan
       if (briefing.cases.find((c) => c.caseId === r.caseId)?.status !== "not_started") continue;
       decisions.push({
         kind: "draft",
+        ...money(briefing, r),
         id: `draft:${r.caseId}:${r.amountMinor}`,
         title: r.shortTitle,
         deadline: r.actBy,
@@ -126,6 +142,7 @@ export interface ResultOption {
 
 export interface NegotiationResult {
   id: string;
+  direction: "in" | "out";
   caseId: string;
   counterparty: string;
   status: "countered" | "agreed" | "declined" | "needs_info";
@@ -145,7 +162,7 @@ export function negotiationResults(input: { briefing: Briefing; cases: Cases }):
     if (!["countered", "agreed", "declined", "needs_info"].includes(s.status)) continue;
     const reply = [...s.thread].reverse().find((t) => t.author === "counterparty")?.text ?? "";
     const asked = s.proposal?.amountMinor ?? c.ask.amountMinor;
-    const base = { caseId: c.caseId, counterparty: c.counterparty.name, reply };
+    const base = { caseId: c.caseId, counterparty: c.counterparty.name, reply, direction: (c.kind === "collection" ? "in" : "out") as "in" | "out" };
     if (s.status === "countered" && s.counter) {
       const offer = s.counter.amountMinor;
       const live = briefing.recommendations.find((r) => r.role === "live" && r.caseId === c.caseId);

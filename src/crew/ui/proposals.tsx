@@ -1,11 +1,24 @@
 "use client";
 
-import { Check, Sparkles } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Check, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatGBP } from "@/cash/money";
 import { formatDeadline, formatInstant, type Instant } from "@/cash/time";
 import type { AgentDecision, AgentLogEntry, NegotiationResult } from "../negotiator";
+
+export function Direction({ direction }: { direction?: "in" | "out" }) {
+  if (!direction) return null;
+  return direction === "in" ? (
+    <span className="inline-flex items-center gap-1 rounded-full bg-[#e6f3eb] px-2 py-0.5 text-[11px] font-medium text-[#1d7a4c]">
+      <ArrowDownLeft aria-hidden className="size-3" /> Money in
+    </span>
+  ) : (
+    <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+      <ArrowUpRight aria-hidden className="size-3" /> Money out
+    </span>
+  );
+}
 
 const KIND_LABEL: Record<AgentDecision["kind"], string> = { send: "Agent negotiates on Cash Crew", accept: "Accept offer", draft: "Agent drafted it, you send", escalate: "Needs your call" };
 
@@ -66,8 +79,12 @@ function ProposalCards(props: { proposals: AgentDecision[]; now: Instant; busy: 
               <li key={p.id} className="rounded-lg border border-border p-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{KIND_LABEL[p.kind]}</div>
-                    <div className="mt-0.5 text-sm font-medium">{p.title}</div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Direction direction={p.direction} />
+                      <span className="text-[11px] text-muted-foreground">{KIND_LABEL[p.kind]}</span>
+                    </div>
+                    <div className="mt-1 text-sm font-medium">{p.title}</div>
+                    {p.context && <div className="text-xs text-muted-foreground">{p.context}</div>}
                   </div>
                   {p.deadline && (
                     <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", soon ? "bg-warning-soft text-warning" : "text-muted-foreground")}>
@@ -137,7 +154,8 @@ export function NegotiationResults({ results, busy, onChoose, onOpenParty }: { r
       <ul className="mt-3 grid gap-3 md:grid-cols-2">
         {results.map((r) => (
           <li key={r.id} className="rounded-lg border border-border p-4">
-            <div className="flex items-baseline justify-between gap-3">
+            <Direction direction={r.direction} />
+            <div className="mt-1.5 flex items-baseline justify-between gap-3">
               <button type="button" onClick={() => onOpenParty(r.counterparty)} className="font-medium underline decoration-border underline-offset-4 hover:decoration-foreground">
                 {r.counterparty}
               </button>

@@ -1,3 +1,4 @@
+import type { AgentMessage } from "../agents/negotiator";
 import { asOfDate, findSource, outstandingMinor } from "../book";
 import { buildBriefing, type Briefing } from "../briefing";
 import { checkDealEvent, parseDealEvent, sameDealEvent } from "../deals";
@@ -10,6 +11,7 @@ import { eventStore, storageInfo, withLock } from "./store";
 const LOCK = "cash-crew-store";
 export const dealEventStore = eventStore<DealEvent>("deal-events");
 export const demoBankStore = eventStore<BankLine>("demo-bank-lines");
+export const agentMailbox = eventStore<AgentMessage>("agent-messages");
 
 /** The books in use. Replace the fixture with a real ledger adapter here. */
 export function activeBook(): CashBook {
@@ -97,7 +99,7 @@ export async function recordDemoBankLine(input: unknown): Promise<BankWriteResul
 }
 
 export async function resetDemo() {
-  return withLock(LOCK, async () => ({ dealEvents: await dealEventStore.clear(), demoBankLines: await demoBankStore.clear() }));
+  return withLock(LOCK, async () => ({ dealEvents: await dealEventStore.clear(), demoBankLines: await demoBankStore.clear(), agentMessages: await agentMailbox.clear() }));
 }
 
 /** Demo clock: London local "2026-12-04T12:01" or an ISO instant, kept within the briefing week. */

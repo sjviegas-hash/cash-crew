@@ -44,6 +44,18 @@ Fictional demo: **Fennel & Fig Grocers**, an independent Oxford grocer that sell
 5. Reset, then rehearse: *08:10 Owner sends both asks* → *08:45 Cherwell agrees* → *09:05 Riverside counters £1,000*. The counteroffer shows only in the what-if until you accept it from Riverside's sheet. After that the headline reads *"Tuesday's cash is £500 below your buffer"* (projected close £1,500) and Jericho Deli £800 becomes the next move.
 6. **Replay last event** is ignored as a duplicate. Refresh, or restart the server, and the agreements persist.
 
+## Agent network: store agents negotiate with each other
+
+Riverside Café and Cherwell Packaging also run Cash Crew (fictional books in `src/cash/fixtures/network-stores.ts`). Every store has its own books, buffer and planning agents; stores share deal terms, never balances.
+
+- **Let agents negotiate** (Today, *Agent network*): the owner's agent sends the plan's asks to counterparties that run Cash Crew (never last-resort moves). Each counterparty's agent answers from its own forecast: it takes on as much as it can without any day closing below its own buffer. Riverside can bring forward £1,500 of the £1,800 asked (its Tuesday would otherwise fall below £1,500); Cherwell agrees to Friday.
+- **Autopilot** (on by default): the owner's agent accepts a counteroffer only if it keeps the owner's buffer; anything else, or everything when autopilot is off, is handed to the owner under *Negotiations*. With the demo data the headline becomes *"Cash stays above your buffer all week."*
+- **Privacy**: messages carry the terms and the shared document only. Each agent's reasoning is shown only to its own store (*View as*), and only the owner sees ledger results.
+- Every decision is a deal event, validated like any other, so Today and `/network` show it.
+- `GET /api/agents?store=riverside-cafe&at=…` returns that store's private plan and its threads. `POST /api/agents` with `{"action":"negotiate","at":"2026-12-04T08:00","autopilot":true}` runs a round; a repeat round has nothing left to do.
+
+Also on Today: **Message to send** (copyable draft for each ask, counteroffer reply and late-invoice follow-up, in the invoice sheet) and **Bad case** (forecast card takings at the low end of their range; the chart and Tuesday breakdown update, the headline still uses the expected case).
+
 ## Deal events API (shared with the Network branch)
 
 `POST /api/deal-events` accepts one JSON object per event:
@@ -56,7 +68,7 @@ Fictional demo: **Fennel & Fig Grocers**, an independent Oxford grocer that sell
 - `409` when an `eventId` is reused with different content, or for a stale reply that is older than the case's latest event.
 - `400` or `422` with `{"error"}` for an invalid shape, non-integer pence, a `settled` status (only bank data settles), a case/source mismatch, dates that don't apply, or an amount above the outstanding balance.
 - `GET /api/deal-events` returns `{"events":[…]}` in recorded order.
-- `DELETE /api/deal-events?confirm=reset-demo` resets the demo data.
+- `DELETE /api/deal-events?confirm=reset-demo` resets the demo data: deal events, simulated bank lines, agent messages and the Network screen's in-memory threads.
 - Cases: `collect-riverside` (RIV-1042, `collection`) and `extend-packaging` (PKG-209, `supplier_extension`). Network links use `/network?case=…`.
 
 Demo data persists in `.data/` (git-ignored). Set `CASH_CREW_DATA_DIR` to move it.

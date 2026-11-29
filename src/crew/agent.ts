@@ -6,6 +6,7 @@ import { importLedgerEvents } from "@/network/domain/negotiation";
 import { buildSnapshot, negotiationAction } from "@/network/server/service";
 import { getStore } from "@/network/server/store";
 import { planNegotiations, type AgentLogEntry } from "./negotiator";
+import { runAgentNegotiation } from "@/cash/server/agents";
 
 export const agentLog = eventStore<AgentLogEntry>("agent-log");
 /** Load both engines on one clock and one history, as the crew home does. */
@@ -64,5 +65,16 @@ export async function approveProposals(input: { origin: string; ids: string[]; a
     done.push({ id, ok, message });
     if (!ok) break;
   }
-  return { done };
+  // Riverside and Cherwell run Cash Crew: their agents answer from their own books. Counteroffers come back
+  // to the owner as negotiation results (no autopilot), so nothing is accepted without approval.
+  let clock: string | undefined;
+  if (done.some((d) => d.ok)) {
+    try {
+      const round = await runAgentNegotiation({ at: input.at, autopilot: false });
+      if (round.messages.length) clock = round.clock;
+    } catch (error) {
+      console.warn("Counterparty agents did not run:", error);
+    }
+  }
+  return { done, clock };
 }

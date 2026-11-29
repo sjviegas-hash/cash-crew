@@ -10,10 +10,6 @@ export default function NavLinks() {
       <Link href="/" aria-current={path === "/" ? "page" : undefined}>
         Today
       </Link>
-      {/* Plain link: /network ships on the Network branch. */}
-      <a href="/network" aria-current={path.startsWith("/network") ? "page" : undefined}>
-        Network
-      </a>
     </>
   );
 }

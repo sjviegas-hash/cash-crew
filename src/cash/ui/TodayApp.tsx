@@ -117,11 +117,13 @@ export default function TodayApp({ home, clock, initialCase, showDemo }: { home:
       body: JSON.stringify({ ids, at: clock, mode: home.standalone ? "standalone" : undefined }),
     })
       .then((r) => r.json())
-      .catch(() => ({ error: "Network error: nothing was approved. Try again." }))) as { error?: string; done?: { ok: boolean; message: string }[] };
+      .catch(() => ({ error: "Network error: nothing was approved. Try again." }))) as { error?: string; done?: { ok: boolean; message: string }[]; clock?: string };
     setBusy(false);
     if (res.error) toast(res.error, true);
     for (const d of res.done ?? []) toast(d.message, !d.ok);
-    refresh();
+    // Replies from the crew's agents arrive just after the approval: show the page as of then.
+    if (res.clock && Date.parse(res.clock) > Date.parse(briefing.now)) go({ at: res.clock });
+    else refresh();
   };
 
   const playStep = async (step: DemoStep) => {
