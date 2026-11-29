@@ -117,3 +117,68 @@ export function planNegotiations(input: { briefing: Briefing; cases: Cases; stan
   }
   return decisions;
 }
+
+export interface ResultOption {
+  id: string;
+  label: string;
+  primary?: boolean;
+}
+
+export interface NegotiationResult {
+  id: string;
+  caseId: string;
+  counterparty: string;
+  status: "countered" | "agreed" | "declined" | "needs_info";
+  reply: string;
+  outcome: string;
+  assessment: string;
+  options: ResultOption[];
+}
+
+/** What the crew answered, with the agent's read and the owner's choices: approve, ask for more, or decline. */
+export function negotiationResults(input: { briefing: Briefing; cases: Cases }): NegotiationResult[] {
+  const { briefing, cases } = input;
+  const min = briefing.book.minimumBalanceMinor;
+  const out: NegotiationResult[] = [];
+  for (const c of cases) {
+    const s = c.state;
+    if (!["countered", "agreed", "declined", "needs_info"].includes(s.status)) continue;
+    const reply = [...s.thread].reverse().find((t) => t.author === "counterparty")?.text ?? "";
+    const asked = s.proposal?.amountMinor ?? c.ask.amountMinor;
+    const base = { caseId: c.caseId, counterparty: c.counterparty.name, reply };
+    if (s.status === "countered" && s.counter) {
+      const offer = s.counter.amountMinor;
+      const live = briefing.recommendations.find((r) => r.role === "live" && r.caseId === c.caseId);
+      const gap = live ? Math.max(0, min - live.impact.afterMinor) : 0;
+      const floor = Math.min(asked, offer + gap);
+      out.push({
+        ...base,
+        id: `result:${c.caseId}:${offer}`,
+        status: "countered",
+        outcome: `Offered ${formatGBP(offer)} for ${formatDay(s.counter.effectiveDate)} instead of ${formatGBP(asked)}`,
+        assessment: gap
+          ? `Accepting leaves ${formatGBP(gap)} below your buffer. Asking for ${formatGBP(floor)} would close it; otherwise the agents cover the rest elsewhere.`
+          : "Accepting keeps every day above your buffer.",
+        options: [
+          { id: `accept:${c.caseId}:${offer}`, label: `Approve ${formatGBP(offer)}`, primary: true },
+          ...(floor > offer ? [{ id: `more:${c.caseId}:${floor}:${s.counter.effectiveDate}`, label: `Ask for ${formatGBP(floor)}` }] : []),
+          { id: `decline:${c.caseId}`, label: "Decline" },
+        ],
+      });
+    } else if (s.status === "agreed" && s.agreement) {
+      out.push({ ...base, id: `result:${c.caseId}:agreed`, status: "agreed", outcome: `Agreed: ${formatGBP(s.agreement.amountMinor)} for ${formatDay(s.agreement.effectiveDate)}`, assessment: "Now in your cash forecast.", options: [] });
+    } else if (s.status === "declined") {
+      out.push({
+        ...base,
+        id: `result:${c.caseId}:declined`,
+        status: "declined",
+        outcome: "Declined",
+        assessment: "The agents will look for another way to cover the gap.",
+        options: [{ id: `more:${c.caseId}:${asked}:${c.ask.effectiveDate}`, label: `Ask again for ${formatGBP(asked)}` }],
+      });
+    } else {
+      out.push({ ...base, id: `result:${c.caseId}:info`, status: "needs_info", outcome: "Needs something from you", assessment: c.nextAction, options: [] });
+    }
+  }
+  return out;
+}

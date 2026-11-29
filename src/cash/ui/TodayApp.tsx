@@ -13,7 +13,7 @@ import { dayBreakdown } from "../whatif";
 import { postBankLine, postDealEvent, resetDemoData, type ApiResult } from "./client";
 import { AgentsPanel, CasesTable, FilterChips, ForecastTable, PayablesTable, ReceivablesTable } from "./parts";
 import { DayBreakdownCard } from "./today/actions-panel";
-import { AgentLog, AgentProposals } from "@/crew/ui/proposals";
+import { AgentLog, AgentProposals, NegotiationResults } from "@/crew/ui/proposals";
 import { ExplainSheet } from "./today/explain-sheet";
 import { DayPicker, ForecastChart, forecastDates } from "./today/forecast-chart";
 import { InvoiceSheet } from "./today/invoice-sheet";
@@ -230,7 +230,7 @@ export default function TodayApp({ home, clock, initialCase, showDemo }: { home:
         />
         <HiddenEventsNote count={briefing.hiddenEvents.count} earliest={briefing.hiddenEvents.earliest} onShow={setClock} />
         <section className="mt-6 border-b border-border pb-8">
-          <AgentProposals proposals={home.proposals} now={briefing.now} busy={busy} title={heroTitle} summary={heroSummary} onApprove={approve} onOpenParty={openParty} />
+          <AgentProposals show="hero" proposals={home.proposals} now={briefing.now} busy={busy} title={heroTitle} summary={heroSummary} onApprove={approve} onOpenParty={openParty} />
         </section>
 
         <div className="mt-6 flex flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start">
@@ -275,14 +275,18 @@ export default function TodayApp({ home, clock, initialCase, showDemo }: { home:
           </section>
 
           <div className="flex flex-col gap-6 max-lg:contents">
-            {(home.log.length > 0 || briefing.followUps.length > 0) && (
-              <section className={cn(panel, "space-y-6 max-lg:order-1")}>
-                <AgentLog log={home.log} />
-                <FollowUps items={briefing.followUps} onOpen={setSheetSource} />
-              </section>
-            )}
+            <section className={cn(panel, "space-y-6 max-lg:order-1")}>
+              <AgentProposals show="list" proposals={home.proposals} now={briefing.now} busy={busy} title={heroTitle} summary={heroSummary} onApprove={approve} onOpenParty={openParty} />
+              <AgentLog log={home.log} />
+            </section>
           </div>
         </div>
+
+        {home.results.length > 0 && (
+          <div className="mt-12">
+            <NegotiationResults results={home.results} busy={busy} onChoose={(id) => approve([id])} onOpenParty={openParty} />
+          </div>
+        )}
 
         <section className="mt-12" aria-labelledby="crew-title">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -336,6 +340,9 @@ export default function TodayApp({ home, clock, initialCase, showDemo }: { home:
               </div>
               <ReceivablesTable rows={briefing.receivables.filter(matches)} onExplain={setExplain} onOpen={setSheetSource} />
               <PayablesTable rows={briefing.payables.filter(matches)} onOpen={setSheetSource} />
+            </div>
+            <div>
+              <FollowUps items={briefing.followUps} onOpen={setSheetSource} />
             </div>
             <div>
               <h3 className="mb-2 text-sm font-medium">How the plan was built</h3>

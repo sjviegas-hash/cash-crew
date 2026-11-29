@@ -24,6 +24,23 @@ export async function approveProposals(input: { origin: string; ids: string[]; a
   const done: { id: string; ok: boolean; message: string }[] = [];
   for (const id of input.ids) {
     const { briefing, snapshot, standalone } = await networkState(input.origin, input.at, input.mode);
+    // Owner's choice on a negotiation result: go back and ask for more, or decline.
+    const [verb, caseId, amount, date] = id.split(":");
+    if (verb === "more" || verb === "decline") {
+      const conv = snapshot.cases.find((c) => c.caseId === caseId);
+      if (!conv) {
+        done.push({ id, ok: false, message: "Unknown negotiation." });
+        break;
+      }
+      const body = verb === "more" ? { action: "propose", caseId, amountMinor: Number(amount), effectiveDate: date, message: `Could you make it ${amount ? `£${(Number(amount) / 100).toLocaleString("en-GB")}` : "the full amount"}? That is the least that keeps us covered this week.` } : { action: "decline", caseId };
+      const res = await negotiationAction({ origin: input.origin }, body);
+      const ok = res.status < 300;
+      const message = ok ? (verb === "more" ? `Asked ${conv.counterparty.name} for more.` : `Declined ${conv.counterparty.name}'s offer.`) : String((res.body as { error?: string }).error);
+      if (ok) await agentLog.append({ at: briefing.now, kind: "send", counterparty: conv.counterparty.name, text: message });
+      done.push({ id, ok, message });
+      if (!ok) break;
+      continue;
+    }
     const p = planNegotiations({ briefing, cases: snapshot.cases, standalone }).find((d) => d.id === id);
     if (!p) {
       done.push({ id, ok: true, message: "Already done" });

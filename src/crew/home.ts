@@ -11,7 +11,7 @@ import { buildSnapshot, type NetworkSnapshot } from "@/network/server/service";
 import { getStore } from "@/network/server/store";
 import { CREW, membershipOf, type CrewRole, type Membership } from "./registry";
 import { agentLog } from "./agent";
-import { planNegotiations, type AgentDecision, type AgentLogEntry } from "./negotiator";
+import { negotiationResults, planNegotiations, type AgentDecision, type AgentLogEntry, type NegotiationResult } from "./negotiator";
 
 export type Tone = "neutral" | "good" | "warn" | "bad";
 
@@ -52,6 +52,7 @@ export interface CrewHome {
   nearby: { name: string; category: string; distanceKm: number; why: string }[];
   /** What the agents propose next; the owner only approves. */
   proposals: AgentDecision[];
+  results: NegotiationResult[];
   log: AgentLogEntry[];
 }
 
@@ -181,7 +182,8 @@ export async function loadCrewHome(params: { at?: string; mode?: string }): Prom
   ];
 
   return {
-    proposals: planNegotiations({ briefing, cases: snapshot.cases, standalone }),
+    proposals: planNegotiations({ briefing, cases: snapshot.cases, standalone }).filter((d) => d.kind === "send" || d.kind === "draft"),
+    results: negotiationResults({ briefing, cases: snapshot.cases }),
     log: (await agentLog.list()).filter((e) => !isAfter(e.at, briefing.now)).reverse(),
     briefing,
     standalone,

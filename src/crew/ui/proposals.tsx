@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatGBP } from "@/cash/money";
 import { formatDeadline, formatInstant, type Instant } from "@/cash/time";
-import type { AgentDecision, AgentLogEntry } from "../negotiator";
+import type { AgentDecision, AgentLogEntry, NegotiationResult } from "../negotiator";
 
 const KIND_LABEL: Record<AgentDecision["kind"], string> = { send: "Agent negotiates on Cash Crew", accept: "Accept offer", draft: "Agent drafted it, you send", escalate: "Needs your call" };
 
@@ -16,10 +16,23 @@ export function AgentProposals(props: {
   busy: boolean;
   title: string;
   summary: string;
+  /** hero = headline and "Approve all"; list = the proposal cards beside the chart. */
+  show: "hero" | "list";
   onApprove: (ids: string[]) => void;
   onOpenParty: (name: string) => void;
 }) {
   const approvable = props.proposals.filter((p) => p.kind !== "escalate");
+  if (props.show === "list") {
+    return (
+      <section aria-labelledby="proposed-title">
+        <h2 id="proposed-title" className="text-base font-medium">
+          Proposed actions
+        </h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">{props.proposals.length ? "Approve and your agents carry them out." : "Nothing to approve right now."}</p>
+        <ProposalCards {...props} />
+      </section>
+    );
+  }
   return (
     <section aria-labelledby="agents-propose">
       <div className="flex items-start justify-between gap-3">
@@ -38,10 +51,15 @@ export function AgentProposals(props: {
           </Button>
         )}
       </div>
-      {props.proposals.length === 0 ? (
-        <p className="mt-3 rounded-md border border-dashed border-border px-3 py-4 text-sm text-muted-foreground">Nothing needs your approval. Your agents are waiting for replies and will bring you the next decision.</p>
-      ) : (
-        <ul className="mt-5 grid gap-3 md:grid-cols-2">
+    </section>
+  );
+}
+
+function ProposalCards(props: { proposals: AgentDecision[]; now: Instant; busy: boolean; onApprove: (ids: string[]) => void; onOpenParty: (name: string) => void }) {
+  return (
+    <>
+      {props.proposals.length === 0 ? null : (
+        <ul className="mt-3 space-y-2">
           {props.proposals.map((p) => {
             const soon = p.deadline && Date.parse(p.deadline) - Date.parse(props.now) <= 86_400_000;
             return (
@@ -83,7 +101,7 @@ export function AgentProposals(props: {
           })}
         </ul>
       )}
-    </section>
+    </>
   );
 }
 
@@ -102,6 +120,43 @@ export function AgentLog({ log }: { log: AgentLogEntry[] }) {
           </li>
         ))}
       </ol>
+    </section>
+  );
+}
+
+const RESULT_TONE: Record<NegotiationResult["status"], string> = { countered: "text-warning", agreed: "text-foreground", declined: "text-destructive", needs_info: "text-warning" };
+
+/** What the crew answered. The owner approves, asks for more, or declines. */
+export function NegotiationResults({ results, busy, onChoose, onOpenParty }: { results: NegotiationResult[]; busy: boolean; onChoose: (id: string) => void; onOpenParty: (name: string) => void }) {
+  if (!results.length) return null;
+  return (
+    <section aria-labelledby="results-title">
+      <h2 id="results-title" className="text-base font-medium">
+        Negotiation results
+      </h2>
+      <ul className="mt-3 grid gap-3 md:grid-cols-2">
+        {results.map((r) => (
+          <li key={r.id} className="rounded-lg border border-border p-4">
+            <div className="flex items-baseline justify-between gap-3">
+              <button type="button" onClick={() => onOpenParty(r.counterparty)} className="font-medium underline decoration-border underline-offset-4 hover:decoration-foreground">
+                {r.counterparty}
+              </button>
+              <span className={cn("text-xs font-medium", RESULT_TONE[r.status])}>{r.outcome}</span>
+            </div>
+            {r.reply && <blockquote className="mt-2 border-l-2 border-border pl-3 text-sm italic">“{r.reply}”</blockquote>}
+            <p className="mt-2 text-sm text-muted-foreground">{r.assessment}</p>
+            {r.options.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {r.options.map((o) => (
+                  <Button key={o.id} size="sm" variant={o.primary ? "default" : "outline"} disabled={busy} onClick={() => onChoose(o.id)}>
+                    {o.primary && <Check aria-hidden className="size-3.5" />} {o.label}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
