@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { loadCrewHome } from "@/crew/home";
 import TodayApp from "@/cash/ui/TodayApp";
 import { toLocalClock } from "@/cash/ui/client";
+import NetworkWorkflows from "@/network/ui/NetworkWorkflows";
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
@@ -18,5 +19,10 @@ async function CrewHomeContent({ searchParams }: Pick<PageProps<"/">, "searchPar
   await connection();
   const sp = await searchParams;
   const home = await loadCrewHome({ at: first(sp.at), mode: first(sp.mode) });
-  return <TodayApp home={home} clock={toLocalClock(home.briefing.now)} initialCase={first(sp.case) ?? null} showDemo={first(sp.demo) === "1"} />;
+  return (
+    <>
+      <TodayApp home={home} clock={toLocalClock(home.briefing.now)} initialCase={first(sp.case) ?? null} showDemo={first(sp.demo) === "1"} />
+      <NetworkWorkflows clock={home.briefing.now} />
+    </>
+  );
 }

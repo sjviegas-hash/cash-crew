@@ -1,9 +1,12 @@
 import { toWire, type DealEvent } from "../domain/contract";
+import { recordDemoEvent } from "./demoLedger";
 
 /**
  * Posts negotiation decisions to the cash ledger with fetch. Each decision keeps its eventId for every
  * retry, so a timeout followed by a retry produces one ledger entry (the ledger answers duplicate:true).
  * Events for one case are delivered strictly in order so the ledger never sees a stale reply.
+ * The labelled demo ledger is called in-process (no self-request), which also works behind
+ * Vercel deployment protection; the live ledger is always reached with fetch.
  */
 export type FaultMode = "none" | "outage" | "lost-ack";
 export type Target = "live" | "demo";
@@ -30,6 +33,7 @@ export interface OutboxEntry {
 
 export interface WriterConfig {
   liveUrl: string;
+  /** Where the in-process demo ledger can also be inspected over HTTP. */
   demoUrl: string;
   mode: "auto" | Target;
   timeoutMs: number;
@@ -52,6 +56,12 @@ const probes = (g.__networkProbe ??= new Map());
 const flushes = (g.__networkFlushes ??= new Map());
 const PROBE_TTL_MS = 3_000;
 
+/** Lets server-side calls through Vercel deployment protection when the project provides the bypass secret. */
+export function ledgerHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+  return bypass ? { ...extra, "x-vercel-protection-bypass": bypass } : extra;
+}
+
 export function forgetProbe(): void {
   probes.clear();
 }
@@ -64,7 +74,7 @@ export async function resolveTarget(cfg: WriterConfig): Promise<TargetInfo> {
   if (cached && Date.now() - cached.at < PROBE_TTL_MS) return cached.info;
   let info: TargetInfo;
   try {
-    const res = await (cfg.fetchImpl ?? fetch)(cfg.liveUrl, { method: "GET", cache: "no-store", signal: AbortSignal.timeout(1_500) });
+    const res = await (cfg.fetchImpl ?? fetch)(cfg.liveUrl, { method: "GET", headers: ledgerHeaders(), cache: "no-store", signal: AbortSignal.timeout(1_500) });
     const body = (await res.json().catch(() => null)) as { events?: unknown } | null;
     info = res.ok && Array.isArray(body?.events)
       ? { target: "live", url: cfg.liveUrl, reason: "Cash ledger /api/deal-events is answering" }
@@ -89,38 +99,47 @@ async function deliver(entry: OutboxEntry, cfg: WriterConfig): Promise<void> {
   const { target, url } = await resolveTarget(cfg);
   entry.state = "sending";
   entry.target = target;
-  let res: Response;
-  try {
-    res = await (cfg.fetchImpl ?? fetch)(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(toWire(entry.event)),
-      cache: "no-store",
-      signal: AbortSignal.timeout(cfg.timeoutMs),
-    });
-  } catch (error) {
-    const timedOut = (error as Error).name === "TimeoutError" || (error as Error).name === "AbortError";
-    return fail({ target, outcome: timedOut ? "timeout" : "failed", message: timedOut ? `No acknowledgement within ${cfg.timeoutMs / 1000}s. Retry with the same event ID.` : `Network error: ${(error as Error).message}` });
+  let status: number;
+  let isJson = true;
+  let body: { eventId?: string; duplicate?: boolean; error?: string } | null;
+  if (target === "demo") {
+    const result = recordDemoEvent(toWire(entry.event));
+    status = result.status;
+    body = result.body;
+  } else {
+    try {
+      const res = await (cfg.fetchImpl ?? fetch)(url, {
+        method: "POST",
+        headers: ledgerHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify(toWire(entry.event)),
+        cache: "no-store",
+        signal: AbortSignal.timeout(cfg.timeoutMs),
+      });
+      status = res.status;
+      isJson = res.headers.get("content-type")?.includes("application/json") ?? false;
+      body = (isJson ? await res.json().catch(() => null) : null) as typeof body;
+    } catch (error) {
+      const timedOut = (error as Error).name === "TimeoutError" || (error as Error).name === "AbortError";
+      return fail({ target, outcome: timedOut ? "timeout" : "failed", message: timedOut ? `No acknowledgement within ${cfg.timeoutMs / 1000}s. Retry with the same event ID.` : `Network error: ${(error as Error).message}` });
+    }
   }
-  const isJson = res.headers.get("content-type")?.includes("application/json") ?? false;
-  const body = (isJson ? await res.json().catch(() => null) : null) as { eventId?: string; duplicate?: boolean; error?: string } | null;
   if (fault === "lost-ack") {
-    return fail({ target, outcome: "timeout", httpStatus: res.status, message: "Simulated timeout: the request reached the ledger but the acknowledgement was lost. Retry with the same event ID.", simulated: true });
+    return fail({ target, outcome: "timeout", httpStatus: status, message: "Simulated timeout: the request reached the ledger but the acknowledgement was lost. Retry with the same event ID.", simulated: true });
   }
-  if ((res.status === 200 || res.status === 201) && body?.eventId === entry.event.eventId) {
-    entry.attempts.push({ at, target, outcome: body.duplicate ? "duplicate" : "acknowledged", httpStatus: res.status, message: body.duplicate ? "Already recorded: the ledger acknowledged an identical replay." : "Acknowledged by the ledger." });
+  if ((status === 200 || status === 201) && body?.eventId === entry.event.eventId) {
+    entry.attempts.push({ at, target, outcome: body.duplicate ? "duplicate" : "acknowledged", httpStatus: status, message: body.duplicate ? "Already recorded: the ledger acknowledged an identical replay." : "Acknowledged by the ledger." });
     entry.state = "acknowledged";
     entry.duplicate = entry.duplicate || body.duplicate === true;
     entry.acknowledgedAt = at;
     entry.error = undefined;
     return;
   }
-  if (res.status === 404 && !isJson) {
+  if (status === 404 && !isJson) {
     forgetProbe();
     return fail({ target, outcome: "failed", httpStatus: 404, message: "Ledger endpoint not found on this build." });
   }
-  if (res.status >= 400 && res.status < 500) return fail({ target, outcome: "rejected", httpStatus: res.status, message: body?.error ?? `Rejected with HTTP ${res.status}.` }, "rejected");
-  return fail({ target, outcome: "failed", httpStatus: res.status, message: body?.error ?? `Ledger answered HTTP ${res.status}.` });
+  if (status >= 400 && status < 500) return fail({ target, outcome: "rejected", httpStatus: status, message: body?.error ?? `Rejected with HTTP ${status}.` }, "rejected");
+  return fail({ target, outcome: "failed", httpStatus: status, message: body?.error ?? `Ledger answered HTTP ${status}.` });
 }
 
 const settled = (e: OutboxEntry) => e.state === "acknowledged" || e.state === "rejected";
