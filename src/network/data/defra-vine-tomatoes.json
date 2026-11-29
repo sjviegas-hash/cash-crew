@@ -1,0 +1,46 @@
+{
+  "source": "Defra, Wholesale fruit and vegetable prices (national average wholesale prices of home-grown produce)",
+  "dataset": "https://www.gov.uk/government/statistical-data-sets/wholesale-fruit-and-vegetable-prices-weekly-average",
+  "file": "https://assets.publishing.service.gov.uk/media/6b001ada2c7ef31e8b207901/fruitvegprices-261123.csv",
+  "published": "2026-11-23",
+  "licence": "Open Government Licence v3.0",
+  "licenceUrl": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+  "attribution": "Contains public sector information licensed under the Open Government Licence v3.0. Source: Defra wholesale fruit and vegetable prices.",
+  "markets": "Birmingham, Manchester and London (Western International); Bristol excluded from week 45 of 2026",
+  "item": "Tomatoes, vine",
+  "unit": "kg",
+  "series": [
+    {
+      "date": "2026-11-23",
+      "pencePerKg": 130
+    },
+    {
+      "date": "2026-11-09",
+      "pencePerKg": 130
+    },
+    {
+      "date": "2026-10-26",
+      "pencePerKg": 130
+    },
+    {
+      "date": "2026-10-12",
+      "pencePerKg": 155
+    },
+    {
+      "date": "2026-09-28",
+      "pencePerKg": 150
+    },
+    {
+      "date": "2026-09-14",
+      "pencePerKg": 130
+    },
+    {
+      "date": "2026-08-31",
+      "pencePerKg": 208
+    },
+    {
+      "date": "2026-08-17",
+      "pencePerKg": 173
+    }
+  ]
+}
