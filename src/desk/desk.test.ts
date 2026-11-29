@@ -11,7 +11,7 @@ import { importLedgerEvents, initialCaseState, nextAction } from "@/network/doma
 import { VINE_TOMATO_BENCHMARK } from "@/network/domain/benchmark";
 import { rankCandidates, seedSurplus, type SurplusState } from "@/network/domain/surplus";
 import type { NetworkSnapshot } from "@/network/server/service";
-import { parseDate, parseInstruction, parseMoney, privateLeak } from "./assistant";
+import { interpret, parseDate, parseInstruction, parseMoney, privateLeak } from "./assistant";
 import { buildDesk, pendingRevision, type DeskInputs } from "./items";
 import { rankUrgent, urgencyScore } from "./rank";
 import { assistContext, buildRevision } from "./revise";
@@ -213,6 +213,15 @@ describe("assistant helpers", () => {
     expect(answer).toMatchObject({ action: "offer", terms: { buyerId: "magpie-soup", quantityKg: 25, pricePerKgPence: 90 } });
     const rev = buildRevision(input, f, answer, "Offer it to Magpie instead", 2);
     expect(rev.ok && rev.proposal.summary).toBe("Sell 25 kg to Magpie Soup Co. for £22.50");
+  });
+
+  it("falls back to the built-in parser when OpenAI is unavailable, and says why", async () => {
+    const input = inputs();
+    const f = buildDesk(input).finalized.find((x) => x.core.id === "RIV-1042")!;
+    const noCredits = (async () => new Response(JSON.stringify({ error: { message: "You have no credits remaining." } }), { status: 429 })) as unknown as typeof fetch;
+    const answer = await interpret(assistContext(input, f), "Ask for £1,500 instead", { OPENAI_API_KEY: "test" }, noCredits);
+    expect(answer).toMatchObject({ engine: "rules", action: "ask", terms: { amountMinor: gbp(1_500), effectiveDate: "2026-12-07" } });
+    expect(answer.notice).toBe("The OpenAI account has no credits, so the built-in assistant handled this.");
   });
 
   it("refuses messages that leak the owner's note or our cash position", () => {

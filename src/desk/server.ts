@@ -372,18 +372,14 @@ export async function itemAction(input: { origin: string; at?: string | null; re
 
       // Amend: the owner's words stay internal; Cash Crew answers with a revised draft, or acts on it straight away.
       if (f.item.stage !== "proposal" && f.item.stage !== "decision") return fail(409, "Cash Crew is waiting on someone else for this item.");
-      let answer;
-      try {
-        answer = await interpret(assistContext(desk, f), request.instruction);
-      } catch (error) {
-        return fail(502, `Cash Crew couldn't reach the AI: ${(error as Error).message}. Nothing was changed.`);
-      }
+      const answer = await interpret(assistContext(desk, f), request.instruction);
+      const notice = answer.notice ? ` ${answer.notice}` : "";
       const events: Draft[] = [...pre, draft(f, now, { kind: "instruction", actor: "owner", text: request.instruction, mode: request.mode })];
       const version = Math.max(f.proposal?.version ?? 0, ...desk.events.filter((e) => e.itemId === f.core.id).map((e) => e.version ?? 0)) + 1;
       const revision = answer.understood ? buildRevision(desk, f, answer, request.instruction, version) : { ok: false as const, reason: answer.clarification ?? "I didn't understand that." };
       if (!revision.ok) {
         await appendEvents(withIds([...events, draft(f, now, { kind: "unclear", actor: "crew", text: revision.reason, engine: answer.engine })]));
-        return ok(revision.reason);
+        return ok(`${revision.reason}${notice}`);
       }
       const p = revision.proposal;
       events.push(draft(f, now, { kind: "revised", actor: "crew", text: revision.messageNote ? `${p.explain} ${revision.messageNote}` : p.explain, version: p.version, proposal: p, mode: request.mode, engine: answer.engine }));
@@ -396,7 +392,7 @@ export async function itemAction(input: { origin: string; at?: string | null; re
         events.push(...done.events);
       }
       await appendEvents(withIds(events));
-      return ok(request.mode === "execute" ? `Done: ${p.summary}.` : "Revised draft ready for your approval.");
+      return ok(`${request.mode === "execute" ? `Done: ${p.summary}.` : "Revised draft ready for your approval."}${notice}`);
     }),
   );
 }

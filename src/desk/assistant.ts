@@ -244,14 +244,40 @@ export async function interpretWithOpenAI(ctx: AssistContext, instruction: strin
 
 export const aiEngine = (env: Record<string, string | undefined> = process.env): "openai" | "rules" => (env.OPENAI_API_KEY ? "openai" : "rules");
 
-export async function interpret(ctx: AssistContext, instruction: string, env: Record<string, string | undefined> = process.env): Promise<Interpretation> {
+/** Why OpenAI couldn't answer, in a few words for the owner. */
+function outage(error: unknown): string {
+  const text = String((error as Error)?.message ?? error);
+  if (/credit|quota|billing/i.test(text)) return "the OpenAI account has no credits";
+  if (/api key|unauthori[sz]ed|401|invalid_api_key/i.test(text)) return "the OpenAI key was rejected";
+  if (/timeout|aborted/i.test(text)) return "OpenAI took too long";
+  return "OpenAI didn't answer";
+}
+
+/**
+ * OpenAI when a key is set; the built-in parser otherwise, or when OpenAI is unavailable, so an outage never
+ * blocks the owner. `notice` says when the fallback was used.
+ */
+export async function interpret(
+  ctx: AssistContext,
+  instruction: string,
+  env: Record<string, string | undefined> = process.env,
+  fetchImpl?: typeof fetch,
+): Promise<Interpretation & { notice?: string }> {
   const apiKey = env.OPENAI_API_KEY;
   if (!apiKey) return parseInstruction(ctx, instruction);
-  const answer = await interpretWithOpenAI(ctx, instruction, { apiKey, model: env.OPENAI_MODEL || "gpt-6-luna" });
+  let answer: Interpretation;
+  try {
+    answer = await interpretWithOpenAI(ctx, instruction, { apiKey, model: env.OPENAI_MODEL || "gpt-6-luna", fetchImpl });
+  } catch (error) {
+    console.warn("OpenAI unavailable, using the built-in assistant:", (error as Error)?.message ?? error);
+    return { ...parseInstruction(ctx, instruction), notice: `${upper(outage(error))}, so the built-in assistant handled this.` };
+  }
   // Keep terms the model left out from the current proposal, as the rules parser does.
   const base = answer.action === "accept" ? (ctx.counteroffer?.terms ?? {}) : (ctx.current?.terms ?? ctx.counteroffer?.terms ?? {});
   return { ...answer, terms: Object.fromEntries(Object.entries({ ...base, ...answer.terms }).filter(([, v]) => v !== undefined)) as Terms };
 }
+
+const upper = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 const INTERNAL = /\b(buffer|bank balance|our balance|cash ?flow|shortfall|short of cash|overdra(?:ft|wn)|cash is tight|tight on cash|struggling|payroll)\b/i;
 
