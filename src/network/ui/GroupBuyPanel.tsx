@@ -5,7 +5,7 @@ import { formatGBP } from "../domain/money";
 import { formatInstant } from "../domain/time";
 import type { NetworkSnapshot } from "../server/service";
 import { api } from "./api";
-import type { Runner } from "./NetworkApp";
+import type { Runner } from "./api";
 import styles from "./network.module.css";
 
 const per = (p: number) => `${formatGBP(p, { pence: true })}/case`;

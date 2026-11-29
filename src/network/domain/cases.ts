@@ -1,6 +1,12 @@
 import type { DealKind } from "./contract";
 import { gbp, type Pence } from "./money";
 import { londonInstant, type ISODate, type Instant } from "./time";
+import { crewParty, HOME_BUSINESS } from "@/crew/registry";
+
+const party = (id: string, role: "buyer" | "supplier") => {
+  const p = crewParty(id);
+  return { id: p.id, name: p.name, role, contact: p.contact, industry: p.industry };
+};
 
 /**
  * FICTIONAL DEMO DATA. Mirrors the shared Friday scenario and the cash ledger fixture
@@ -10,7 +16,7 @@ export type CaseId = "collect-riverside" | "extend-packaging";
 export const CASE_IDS: readonly CaseId[] = ["collect-riverside", "extend-packaging"];
 export const isCaseId = (v: unknown): v is CaseId => (CASE_IDS as readonly unknown[]).includes(v);
 
-export const BUSINESS = { id: "fennel-and-fig", name: "Fennel & Fig Grocers", location: "Oxford" } as const;
+export const BUSINESS = { id: HOME_BUSINESS.id, name: HOME_BUSINESS.name, location: HOME_BUSINESS.location } as const;
 export const DEMO_START: Instant = "2026-12-04T08:00:00Z";
 export const BOOKS_DATE: ISODate = "2026-12-04";
 
@@ -54,7 +60,7 @@ export const CASES: Record<CaseId, CaseDef> = {
     short: "riv",
     kind: "collection",
     title: "Collect £1,800 of RIV-1042 on Monday",
-    counterparty: { id: "riverside-cafe", name: "Riverside Café", role: "buyer", contact: "accounts@riverside-cafe.example", industry: "Hospitality" },
+    counterparty: party("riverside-cafe", "buyer"),
     source: {
       id: "RIV-1042",
       type: "invoice",
@@ -96,7 +102,7 @@ export const CASES: Record<CaseId, CaseDef> = {
     short: "pkg",
     kind: "supplier_extension",
     title: "Move PKG-209 from Tuesday to Friday",
-    counterparty: { id: "cherwell-packaging", name: "Cherwell Packaging", role: "supplier", contact: "credit@cherwell-packaging.example", industry: "Packaging" },
+    counterparty: party("cherwell-packaging", "supplier"),
     source: {
       id: "PKG-209",
       type: "bill",

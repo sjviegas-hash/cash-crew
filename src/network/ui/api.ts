@@ -20,3 +20,5 @@ export const api = {
   demo: (body: Record<string, unknown>) => post("/network/api/demo", body),
   nearby: <T>(query: string) => send<T>(`/network/api/nearby?${query}`),
 };
+
+export type Runner = (fn: () => Promise<ApiResult>, options?: { quiet?: boolean }) => Promise<ApiResult>;

@@ -4,9 +4,8 @@ import { useState, type ReactNode } from "react";
 import { formatGBP, formatPerKg } from "../domain/money";
 import { formatInstant, isBefore } from "../domain/time";
 import type { NetworkSnapshot } from "../server/service";
-import { api } from "./api";
-import type { Runner } from "./NetworkApp";
-import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "./sheet";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { api, type Runner } from "./api";
 import styles from "./network.module.css";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -81,7 +80,7 @@ export function FeaturedOpportunity({ snapshot, onReview }: { snapshot: NetworkS
   );
 }
 
-export function MatchSheet({ snapshot, open, onOpenChange, run, busy }: { snapshot: NetworkSnapshot; open: boolean; onOpenChange: (open: boolean) => void; run: Runner; busy: boolean }) {
+export function MatchSheet({ snapshot, open, onOpenChange, run, busy, onSetClock }: { snapshot: NetworkSnapshot; open: boolean; onOpenChange: (open: boolean) => void; run: Runner; busy: boolean; onSetClock: (at: string) => void }) {
   const [asBuyer, setAsBuyer] = useState(false);
   const sp = snapshot.surplus;
   const lot = sp.state.lot;
@@ -104,12 +103,12 @@ export function MatchSheet({ snapshot, open, onOpenChange, run, busy }: { snapsh
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent>
-        <SheetHeader>
+      <SheetContent className={`${styles.tokens} w-full gap-0 sm:max-w-[520px]`}>
+        <SheetHeader className="border-b border-border pb-4">
           <div className={styles.label}>
             Surplus lot {lot.id} · {lot.product.toLowerCase()}
           </div>
-          <SheetTitle>{c.name}</SheetTitle>
+          <SheetTitle className="text-lg font-medium">{c.name}</SheetTitle>
           <SheetDescription>
             {c.category} · fictional network member · needs {c.needs.ripeness} tomatoes for {c.needs.use}
           </SheetDescription>
@@ -124,7 +123,7 @@ export function MatchSheet({ snapshot, open, onOpenChange, run, busy }: { snapsh
           </div>
         </SheetHeader>
 
-        <SheetBody>
+        <div className="flex-1 overflow-y-auto px-4 pb-6">
           <div className={styles.segmented} role="group" aria-label="Perspective" style={{ margin: "8px 0 4px" }}>
             <button className={!asBuyer ? styles.segOn : ""} onClick={() => setAsBuyer(false)} aria-pressed={!asBuyer}>
               You (seller)
@@ -251,9 +250,9 @@ export function MatchSheet({ snapshot, open, onOpenChange, run, busy }: { snapsh
               )}
             </>
           )}
-        </SheetBody>
+        </div>
 
-        <SheetFooter>
+        <SheetFooter className="border-t border-border">
           {!match || match.status === "cancelled" ? (
             <>
               <button className={styles.button} disabled={busy || !best.eligible} onClick={() => act({ action: "offer", candidateId: c.id })}>
@@ -286,7 +285,7 @@ export function MatchSheet({ snapshot, open, onOpenChange, run, busy }: { snapsh
                 Record collection
               </button>
               {tooEarly && (
-                <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy} onClick={() => run(() => api.demo({ action: "clock", at: "2026-12-04T16:30" }))}>
+                <button className={`${styles.button} ${styles.buttonSecondary}`} disabled={busy} onClick={() => onSetClock("2026-12-04T16:30")}>
                   Move demo clock to 16:30
                 </button>
               )}

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { formatCountdown, formatInstant } from "../domain/time";
 import type { NetworkSnapshot } from "../server/service";
 import { api } from "./api";
-import type { Runner } from "./NetworkApp";
+import type { Runner } from "./api";
 import styles from "./network.module.css";
 
 export function StockIouPanel({ snapshot, run, busy }: { snapshot: NetworkSnapshot; run: Runner; busy: boolean }) {
